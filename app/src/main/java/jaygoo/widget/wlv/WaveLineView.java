@@ -42,15 +42,16 @@ public class WaveLineView extends RenderView {
     private static final int DEFAULT_SENSIBILITY = 5;
 
     private int samplingSize;
-    private float offsetSpeed;
+    private volatile float offsetSpeed;
     private float volume = 0;
     // fork 修正：上游初值 50 会在首个 setVolume 到达前渲染出半高假波形，
-    // 波形覆盖层场景下就绪前闪现一次无输入波。改为 0（无输入不画波）
-    private int targetVolume = 0;
-    private float perVolume;
-    private int sensibility;
-    private int backGroundColor = Color.WHITE;
-    private int lineColor;
+    // 波形覆盖层场景下就绪前闪现一次无输入波。改为 0（无输入不画波）；
+    // 跨主线程/渲染线程读写的字段均标记 volatile 保证可见性
+    private volatile int targetVolume = 0;
+    private volatile float perVolume;
+    private volatile int sensibility;
+    private volatile int backGroundColor = Color.WHITE;
+    private volatile int lineColor;
     private int thickLineWidth;
     private int fineLineWidth;
 
@@ -70,7 +71,7 @@ public class WaveLineView extends RenderView {
     private int lineAnimX = 0;
     private float prepareAlpha = 0f;
     private boolean isOpenPrepareAnim = false;
-    private boolean isTransparentMode = false;
+    private volatile boolean isTransparentMode = false;
 
     public WaveLineView(Context context) { this(context, null); }
     public WaveLineView(Context context, AttributeSet attrs) { this(context, attrs, 0); }
@@ -138,9 +139,11 @@ public class WaveLineView extends RenderView {
     }
 
     private void softerChangeVolume() {
-        if (volume < targetVolume - perVolume) volume += perVolume;
-        else if (volume > targetVolume + perVolume) volume = Math.max(perVolume * 2, volume - perVolume);
-        else volume = targetVolume;
+        float target = targetVolume;
+        float step = perVolume;
+        if (volume < target - step) volume += step;
+        else if (volume > target + step) volume = Math.max(target, volume - step);
+        else volume = target;
     }
 
     private float alphaInAnim() {
@@ -173,7 +176,10 @@ public class WaveLineView extends RenderView {
     // surfaceLock 串行——stopAnim 销毁线程后旧线程仍可能跑最后一帧
     // onRender，isParametersNull 检查与解引用之间有窗口，无锁会 NPE
     @Override public void startAnim() { synchronized (surfaceLock) { initParameters(); } super.startAnim(); }
-    @Override public void stopAnim() { super.stopAnim(); clearDraw(); }
+    // fork 修正：stopAnim 不再在主线程同步调 clearDraw()（会与渲染线程争抢
+    // surfaceLock 并阻塞 UI 线程执行 lockCanvas/unlockCanvasAndPost）；
+    // 本项目中覆盖层在 stop 后即被 removeView 销毁，无需额外主线程清屏
+    @Override public void stopAnim() { super.stopAnim(); }
 
     public void clearDraw() {
         // fork 修正：stopAnim() 在主线程调用本方法，与渲染线程
@@ -215,11 +221,16 @@ public class WaveLineView extends RenderView {
     }
 
     public void setMoveSpeed(float moveSpeed) { this.offsetSpeed = moveSpeed; }
-    public void setVolume(int volume) { if (Math.abs(targetVolume - volume) > perVolume) { this.targetVolume = volume; checkVolumeValue(); } }
+    public void setVolume(int volume) {
+        int clamped = Math.max(0, Math.min(100, volume));
+        // 静音（0）始终允许回落，不受 perVolume 死区阻断
+        if (clamped == 0 || Math.abs(targetVolume - clamped) > perVolume) {
+            this.targetVolume = clamped;
+        }
+    }
     public void setBackGroundColor(int backGroundColor) { this.backGroundColor = backGroundColor; this.isTransparentMode = (backGroundColor == Color.TRANSPARENT); }
     public void setLineColor(int lineColor) { this.lineColor = lineColor; }
     public void setSensibility(int sensibility) { this.sensibility = sensibility; checkSensibilityValue(); }
 
-    private void checkVolumeValue() { if (targetVolume > 100) targetVolume = 100; if (targetVolume < 0) targetVolume = 0; }
     private void checkSensibilityValue() { if (sensibility > 10) sensibility = 10; if (sensibility < 1) sensibility = 1; }
 }

@@ -441,29 +441,26 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         ClipboardManager.addOnUpdateListener(onClipboardUpdateListener)
         clipboardSuggestion.registerOnChangeListener(onClipboardSuggestionUpdateListener)
         clipboardItemTimeout.registerOnChangeListener(onClipboardTimeoutUpdateListener)
-        // Voice status text is superseded by the full-keyboard waveform overlay
-        // (KeyboardWindow registers the overlay callbacks); only errors surface
-        // here as a Toast, shared by the mic button and space-key long-press.
-        val voiceErrorCb: (String) -> Unit = { msg ->
-            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        // Subscribe to voice errors while the bar view is attached so errors from
+        // both toolbar mic tap and spacebar long-press surface as a Toast without
+        // leaking this component's context across view rebuilds.
+        var voiceErrorJob: Job? = null
+        fun startCollectingVoiceErrors() {
+            if (voiceErrorJob?.isActive == true) return
+            voiceErrorJob = service.lifecycleScope.launch {
+                VoiceInputManager.errors.collect { msg ->
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
         }
-        VoiceInputManager.voiceErrorCallback = voiceErrorCb
-        // The callback lives on a process-level object and captures this bar's
-        // context; drop it when the bar view detaches (theme switch / input
-        // view rebuild) so a stale component never receives voice events.
-        // `===` guards only clear the callback this component registered.
-        // The listener must stay installed across detach/attach cycles:
-        // when the same view re-attaches and nothing re-registered the
-        // callback meanwhile, restore it (`== null` keeps `===` semantics —
-        // a newer component's callback is never clobbered).
+        if (view.isAttachedToWindow) startCollectingVoiceErrors()
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
-                if (VoiceInputManager.voiceErrorCallback == null)
-                    VoiceInputManager.voiceErrorCallback = voiceErrorCb
+                startCollectingVoiceErrors()
             }
             override fun onViewDetachedFromWindow(v: View) {
-                if (VoiceInputManager.voiceErrorCallback === voiceErrorCb)
-                    VoiceInputManager.voiceErrorCallback = null
+                voiceErrorJob?.cancel()
+                voiceErrorJob = null
             }
         })
     }

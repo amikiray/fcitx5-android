@@ -493,9 +493,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         when (prefs.voice.voiceInputPreviewMode.getValue()) {
             VoicePreviewMode.FinalOnly -> true
             VoicePreviewMode.Always -> false
-            VoicePreviewMode.Auto ->
-                currentInputEditorInfo?.inputType?.and(InputType.TYPE_MASK_CLASS) ==
-                        InputType.TYPE_NULL
+            VoicePreviewMode.Auto -> currentInputEditorInfo?.isTypeNull() == true
         }
 
     fun clearVoiceComposingText() {
@@ -1041,6 +1039,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             // composing text content changed
             Timber.d("updateComposingText: '$text' lastSelection=$lastSelection")
             if (text.isEmpty()) {
+                // 语音输入启动时异步 postFcitxJob { reset() } 可能迟到发回空 preedit，
+                // 不得冲掉当前正在展示的语音实时预览
+                if (voiceComposingActive) {
+                    ic.endBatchEdit()
+                    return
+                }
                 if (composing.isEmpty()) {
                     // do not reset saved selection range when incoming composing
                     // and saved composing range are both empty:
@@ -1201,6 +1205,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (VoiceInputManager.isActive()) {
             VoiceInputManager.stop(this, discardFinal = true)
         }
+        VoiceInputManager.clearConnectionCache("service_destroyed")
         recreateInputViewPrefs.forEach {
             it.unregisterOnChangeListener(recreateInputViewListener)
         }

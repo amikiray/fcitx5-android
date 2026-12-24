@@ -95,15 +95,19 @@ class CommonKeyActionListener :
         }
     }
 
-    private fun switchToVoiceInput(): Boolean {
-        val isPasswordField = service.currentInputEditorInfo?.let {
+    private fun isPasswordField(): Boolean =
+        service.currentInputEditorInfo?.let {
             CapabilityFlags.fromEditorInfo(it).has(CapabilityFlag.Password)
         } ?: false
-        if (isPasswordField) return false
+
+    private fun switchToVoiceInput(hold: Boolean = false): Boolean {
+        if (isPasswordField()) return false
         if (VoiceInputManager.isBuiltinId(preferredVoiceInput)) {
-            // 内置引擎自持 voice*Callback（1 个 voiceErrorCallback +
-            // 4 个 voiceOverlay*Callback），不走参数注入
-            return VoiceInputManager.toggle(service)
+            return if (hold) {
+                VoiceInputManager.startHold(service)
+            } else {
+                VoiceInputManager.toggle(service)
+            }
         }
         val (id, subtype) = InputMethodUtil.findVoiceSubtype(preferredVoiceInput) ?: return false
         InputMethodUtil.switchInputMethod(service, id, subtype)
@@ -207,9 +211,9 @@ class CommonKeyActionListener :
                             toggleIme()
                         }
                         SpaceLongPressBehavior.ShowPicker -> showInputMethodPicker()
-                        SpaceLongPressBehavior.VoiceInput -> { switchToVoiceInput() }
+                        SpaceLongPressBehavior.VoiceInput -> { switchToVoiceInput(hold = false) }
                         SpaceLongPressBehavior.VoiceInputHold -> {
-                            val started = switchToVoiceInput()
+                            val started = switchToVoiceInput(hold = true)
                             if (VoiceInputManager.isBuiltinId(preferredVoiceInput)) {
                                 voiceHoldActive = started
                             }
@@ -218,16 +222,13 @@ class CommonKeyActionListener :
                 }
                 is VoiceInputHoldEnd -> {
                     if (voiceHoldActive) {
-                        // 仅会话仍活着才 toggle=stop；按住期间会话异常结束或 start 失败时
-                        // voiceHoldActive 可能残留 true，直接 toggle() 会误起新会话。
-                        // 停止不经过 switchToVoiceInput() 的密码字段门卫——门卫只应
-                        // 拦截会话开始，不应拦截会话停止
-                        if (VoiceInputManager.isActive() &&
+                        voiceHoldActive = false
+                        // 仅当会话仍在 LISTENING 阶段才正常停止（不含 STOPPING，防止重复停止/误取消）
+                        if (VoiceInputManager.isListening() &&
                             VoiceInputManager.isBuiltinId(preferredVoiceInput)
                         ) {
-                            VoiceInputManager.toggle(service)
+                            VoiceInputManager.stop(service, discardFinal = false)
                         }
-                        voiceHoldActive = false
                     }
                 }
                 else -> {}

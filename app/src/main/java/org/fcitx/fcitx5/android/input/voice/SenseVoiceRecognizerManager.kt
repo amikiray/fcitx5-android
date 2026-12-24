@@ -102,19 +102,22 @@ object SenseVoiceRecognizerManager {
         }
     }
 
-    /** 卸载识别器（释放 JNI 资源）：供"清除模型"设置项调用。 */
-    fun unload() {
-        scope.launch {
-            val r = mutex.withLock {
-                val r = cachedRecognizer
-                cachedRecognizer = null
-                cachedModelPath = null
-                r
-            }
-            r?.let {
-                try { it.release() } catch (t: Throwable) {
-                    Timber.e(t, "Failed to release OfflineRecognizer")
-                }
+    /**
+     * 挂起卸载识别器（释放 JNI 资源）：供"清除模型"在 downloadMutex 内串行等待，
+     * 确保卸载完成后才释放锁，避免延迟卸载误杀紧接着新加载的识别器。
+     */
+    suspend fun unload() {
+        val r = mutex.withLock {
+            val existing = cachedRecognizer
+            cachedRecognizer = null
+            cachedModelPath = null
+            existing
+        }
+        r?.let {
+            try {
+                it.release()
+            } catch (t: Throwable) {
+                Timber.e(t, "Failed to release OfflineRecognizer")
             }
         }
     }

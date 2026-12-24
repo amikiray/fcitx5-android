@@ -12,7 +12,10 @@ import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import androidx.lifecycle.lifecycleScope
 import androidx.transition.Slide
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.InputMethodEntry
@@ -69,14 +72,10 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private lateinit var keyboardView: FrameLayout
 
     // 语音会话覆盖层（FrameLayout 容器 + 内部 WaveformView），由
-    // VoiceInputManager 的 overlay 回调驱动 show/startWave/hide/updateAmplitude
+    // VoiceInputManager.overlayState / amplitude 流驱动
     private var voiceOverlay: FrameLayout? = null
     private var voiceWave: WaveformView? = null
-    // onAttached 中注册的 overlay 回调引用，供 onDetached 的 === 守卫精确注销
-    private var localShowCb: (() -> Unit)? = null
-    private var localWaveCb: (() -> Unit)? = null
-    private var localAmplCb: ((Int) -> Unit)? = null
-    private var localHideCb: (() -> Unit)? = null
+    private var voiceUiJob: Job? = null
 
     private val keyboards: HashMap<String, BaseKeyboard> by lazy {
         hashMapOf(
@@ -123,9 +122,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             it.keyActionListener = keyActionListener
             it.popupActionListener = popupActionListener
             // 键盘视图插入到 index 0：语音覆盖层后添加、恒在顶层，
-            // 否则 switchLayout 换入的新键盘会压在 overlay 上（波形
-            // SurfaceView 现为 setZOrderMediaOverlay，surface 在窗口
-            // 内容之下、靠 SurfaceView 打孔透出，可见性由 view 顺序保证）
+            // 否则 switchLayout 换入的新键盘会压在 overlay 上
             keyboardView.apply { addView(it, 0, lParams(matchParent, matchParent)) }
             it.onAttach()
             it.onReturnDrawableUpdate(returnKeyDrawable.resourceId)
@@ -183,33 +180,26 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             it.onAttach()
         }
         notifyBarLayoutChanged()
-        // 注册语音覆盖层回调。局部 val 持有 lambda 引用，供 onDetached
-        // 的 === 守卫精确注销（与 KawaiiBarComponent 的回调注册模式一致）：
-        // 回调挂在进程级单例上，避免窗口 detach 后迟到事件触达已销毁视图
-        val showCb: () -> Unit = { showVoiceOverlay() }
-        val waveCb: () -> Unit = { startVoiceOverlayWave() }
-        val amplCb: (Int) -> Unit = { rms -> updateVoiceOverlayAmplitude(rms) }
-        val hideCb: () -> Unit = { hideVoiceOverlay() }
-        localShowCb = showCb
-        localWaveCb = waveCb
-        localAmplCb = amplCb
-        localHideCb = hideCb
-        VoiceInputManager.apply {
-            voiceOverlayShowCallback = showCb
-            voiceOverlayWaveCallback = waveCb
-            voiceOverlayAmplCallback = amplCb
-            voiceOverlayHideCallback = hideCb
-        }
-        // InputView 重建（主题切换/旋转/窗口切换回来）时语音会话可能仍在
-        // 进行：本窗口注册已错过 show 触发，按会话状态补建覆盖层；
-        // 会话已就绪（ready 已通知）时波形直接可见，否则保持 INVISIBLE
-        // 直到后续 voiceOverlayWaveCallback 到来。
-        // 仅 LISTENING 会话补建：STOPPING 会话的 hide 回调已在
-        // stopSession 入口触发（覆盖层马上滑出），补建会产生盖在键盘上的
-        // 幽灵纯色板直到 final 到达
-        if (VoiceInputManager.isListening() && voiceOverlay == null) {
-            showVoiceOverlay()
-            if (VoiceInputManager.isSessionReady()) startVoiceOverlayWave()
+        // 订阅语音覆盖层状态与音量流：StateFlow 重放当前状态，窗口重建/主题切换时自动补建或收起
+        voiceUiJob?.cancel()
+        voiceUiJob = service.lifecycleScope.launch {
+            launch {
+                VoiceInputManager.overlayState.collect { state ->
+                    when (state) {
+                        VoiceInputManager.OverlayState.HIDDEN -> hideVoiceOverlay()
+                        VoiceInputManager.OverlayState.CONNECTING -> showVoiceOverlay()
+                        VoiceInputManager.OverlayState.LISTENING -> {
+                            showVoiceOverlay()
+                            startVoiceOverlayWave()
+                        }
+                    }
+                }
+            }
+            launch {
+                VoiceInputManager.amplitude.collect { rms ->
+                    updateVoiceOverlayAmplitude(rms)
+                }
+            }
         }
     }
 
@@ -223,19 +213,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         commonKeyActionListener.listener.onKeyAction(
             KeyAction.VoiceInputHoldEnd, KeyActionListener.Source.Keyboard
         )
-        // 先收起覆盖层防残留（keyboardView 离屏后 removeView 仍安全），
-        // 再按 === 守卫注销本窗口注册的回调
+        voiceUiJob?.cancel()
+        voiceUiJob = null
         hideVoiceOverlay()
-        with(VoiceInputManager) {
-            if (voiceOverlayShowCallback === localShowCb) voiceOverlayShowCallback = null
-            if (voiceOverlayWaveCallback === localWaveCb) voiceOverlayWaveCallback = null
-            if (voiceOverlayAmplCallback === localAmplCb) voiceOverlayAmplCallback = null
-            if (voiceOverlayHideCallback === localHideCb) voiceOverlayHideCallback = null
-        }
-        localShowCb = null
-        localWaveCb = null
-        localAmplCb = null
-        localHideCb = null
         currentKeyboard?.let {
             it.onDetach()
             it.keyActionListener = null
@@ -248,8 +228,11 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
      * 语音会话激活时覆盖整个键盘区域的覆盖层：
      * 主题键盘底色 + 居中的 [WaveformView] 声波动画（初始 INVISIBLE，
      * 引擎/采集就绪后经 startVoiceOverlayWave 显示）。
-     * 不可点击/不可聚焦：触摸事件穿透至下层键盘，hold 松开的
-     * ACTION_UP 仍可到达按键结束会话。
+     *
+     * 拦截新触摸事件（isClickable=true）：
+     * - Hold 模式下空格键已在 ACTION_DOWN 绑定 touch target，中途添加覆盖层不会抢走
+     *   其后续 ACTION_UP；
+     * - Toggle 模式下阻止点击穿透到底层看不见的按键上造成盲打，点击覆盖层可直接结束录音。
      */
     private fun showVoiceOverlay() {
         if (voiceOverlay != null) return // 幂等守卫
@@ -277,8 +260,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
         val overlay = FrameLayout(keyboardView.context).apply {
             setBackgroundColor(bgColor)
-            isClickable = false
+            isClickable = true
             isFocusable = false
+            setOnClickListener { VoiceInputManager.toggle(service) }
             // NO_HIDE_DESCENDANTS：覆盖层与其内部 WaveformView 整体对
             // 无障碍服务不可见（纯装饰性动画，不承载语义信息）
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

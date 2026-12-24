@@ -57,6 +57,7 @@ class DashscopeStreamAsrEngine(
     }
 
     private val running = AtomicBoolean(false)
+    private val cancelled = AtomicBoolean(false)
 
     @Volatile
     private var controlJob: Job? = null
@@ -101,7 +102,12 @@ class DashscopeStreamAsrEngine(
         get() = running.get()
 
     private val prebuffer = java.util.ArrayDeque<ByteArray>()
-    private val prebufferLock = Any()
+    /**
+     * 串行化 recognizerReady 切换、预缓冲冲刷与 sendAudioFrame 调用：
+     * 既保证预缓冲帧与后续实时帧严格 FIFO（不乱序、不丢尾帧），
+     * 也避免 SDK 发送接口被建连/回调线程与采集线程并发调用。
+     */
+    private val sendLock = Any()
 
     @Volatile private var recognizerReady: Boolean = false
 
@@ -122,7 +128,12 @@ class DashscopeStreamAsrEngine(
             return
         }
 
+        cancelled.set(false)
         running.set(true)
+        synchronized(sendLock) {
+            recognizerReady = false
+            prebuffer.clear()
+        }
         currentTurnText = ""
         currentTurnStash = ""
         finalTranscript = null
@@ -142,7 +153,8 @@ class DashscopeStreamAsrEngine(
                 }
             } catch (t: Throwable) {
                 Timber.e(t, "Failed to start DashScope streaming recognition")
-                if (finalDelivered.compareAndSet(false, true)) {
+                running.set(false)
+                if (!cancelled.get() && finalDelivered.compareAndSet(false, true)) {
                     try {
                         listener.onError(
                             context.getString(R.string.voice_error_failed) +
@@ -152,7 +164,7 @@ class DashscopeStreamAsrEngine(
                         Timber.e(notifyError, "notify error failed")
                     }
                 }
-                running.set(false)
+                finalResultDeferred?.complete(null)
                 safeClose(disposeRecognition = true, reason = "start_failed")
             }
         }
@@ -200,18 +212,18 @@ class DashscopeStreamAsrEngine(
 
             override fun onClose(code: Int, reason: String) {
                 Timber.d("WebSocket closed: $code $reason")
-                if (running.get()) {
-                    running.set(false)
-                    if (finalDelivered.compareAndSet(false, true)) {
-                        try {
-                            listener.onError(
-                                context.getString(R.string.voice_error_failed) + ": $reason"
-                            )
-                        } catch (t: Throwable) {
-                            Timber.e(t, "notify error failed")
-                        }
+                running.set(false)
+                // stop() 后等待终稿期间若服务端断开（running 已为 false），同样须上报错误并唤醒 await
+                if (!cancelled.get() && finalDelivered.compareAndSet(false, true)) {
+                    try {
+                        listener.onError(
+                            context.getString(R.string.voice_error_failed) + ": $reason"
+                        )
+                    } catch (t: Throwable) {
+                        Timber.e(t, "notify error failed")
                     }
                 }
+                finalResultDeferred?.complete(null)
             }
         }
 
@@ -219,14 +231,16 @@ class DashscopeStreamAsrEngine(
         conversation = conv
         recognizer = null
         recognizerReady = false
-        // stop() 先于 connect() 到达：不发起连接
+        // stop()/cancel() 先于 connect() 到达：不发起连接
         if (!running.get()) {
+            finalResultDeferred?.complete(null)
             safeClose(disposeRecognition = true, reason = "stopped_before_connect")
             return
         }
         conv.connect()
-        // stop() 可能在 connect 期间已把 running 置 false：连接立即关闭，避免孤儿 WS
+        // stop()/cancel() 可能在 connect 期间已把 running 置 false：连接立即关闭，避免孤儿 WS
         if (!running.get()) {
+            finalResultDeferred?.complete(null)
             safeClose(disposeRecognition = true, reason = "stopped_during_start")
             return
         }
@@ -236,10 +250,8 @@ class DashscopeStreamAsrEngine(
         val eventType = message.get("type")?.asString ?: return
         when (eventType) {
             "session.updated" -> {
-                // 会话配置生效后才置 ready 并冲刷预缓冲，
-                // onOpen 即置位会让早期音频在配置应用前发出
-                recognizerReady = true
-                flushPrebuffer()
+                // 会话配置生效后才冲刷预缓冲并置 ready（在 sendLock 内原子切换）
+                markReadyAndFlush()
             }
             "conversation.item.input_audio_transcription.text" -> {
                 val text = message.get("text")?.asString ?: ""
@@ -281,7 +293,7 @@ class DashscopeStreamAsrEngine(
                     ?: "Transcription failed").take(MAX_ERROR_MESSAGE_LENGTH)
                 Timber.e("Transcription failed: $errorMsg")
                 running.set(false)
-                if (finalDelivered.compareAndSet(false, true)) {
+                if (!cancelled.get() && finalDelivered.compareAndSet(false, true)) {
                     try {
                         listener.onError(
                             context.getString(R.string.voice_error_failed) + ": $errorMsg"
@@ -297,16 +309,15 @@ class DashscopeStreamAsrEngine(
                 val errorMsg = (message.getAsJsonObject("error")?.get("message")?.asString
                     ?: "Unknown error").take(MAX_ERROR_MESSAGE_LENGTH)
                 Timber.e("Server error: $errorMsg")
-                if (running.get()) {
-                    running.set(false)
-                    if (finalDelivered.compareAndSet(false, true)) {
-                        try {
-                            listener.onError(
-                                context.getString(R.string.voice_error_failed) + ": $errorMsg"
-                            )
-                        } catch (t: Throwable) {
-                            Timber.e(t, "notify error failed")
-                        }
+                running.set(false)
+                // stop() 等待终稿期间服务端报错也必须上报 onError，不能因 running=false 被吞
+                if (!cancelled.get() && finalDelivered.compareAndSet(false, true)) {
+                    try {
+                        listener.onError(
+                            context.getString(R.string.voice_error_failed) + ": $errorMsg"
+                        )
+                    } catch (t: Throwable) {
+                        Timber.e(t, "notify error failed")
                     }
                 }
                 finalResultDeferred?.complete(null)
@@ -371,8 +382,9 @@ class DashscopeStreamAsrEngine(
             }
         }
 
-        // stop() 在 borrow 后 call 前到达：不发起新会话，借来的连接直接收尾
+        // stop()/cancel() 在 borrow 后 call 前到达：不发起新会话，借来的连接直接收尾
         if (!running.get()) {
+            finalResultDeferred?.complete(null)
             safeClose(disposeRecognition = true, reason = "stopped_before_call")
             return
         }
@@ -386,9 +398,13 @@ class DashscopeStreamAsrEngine(
                     "dash_ws_reuse_fail_reconnect model=$model " +
                         "error=${t.message ?: t.javaClass.simpleName}"
                 )
+                synchronized(closeLock) {
+                    if (recognizer === rec) recognizer = null
+                }
                 DashscopeRecognitionConnectionCache.invalidate(reuseKey, rec, "reuse_call_failed")
-                // stop() 在 call 期间被调用：不要再新建连接
+                // stop()/cancel() 在 call 期间被调用：不要再新建连接
                 if (!running.get()) {
+                    finalResultDeferred?.complete(null)
                     safeClose(disposeRecognition = true, reason = "stopped_during_start")
                     return
                 }
@@ -401,13 +417,13 @@ class DashscopeStreamAsrEngine(
             }
         }
 
-        // stop() 在建连期间被调用：连接已成孤儿，立即关闭
+        // stop()/cancel() 在建连期间被调用：连接已成孤儿，立即关闭
         if (!running.get()) {
+            finalResultDeferred?.complete(null)
             safeClose(disposeRecognition = true, reason = "stopped_during_start")
             return
         }
-        recognizerReady = true
-        flushPrebuffer()
+        markReadyAndFlush()
     }
 
     private fun handleRecognitionEvent(result: RecognitionResult) {
@@ -460,16 +476,15 @@ class DashscopeStreamAsrEngine(
         val msg = e.message ?: "Recognition error"
         Timber.e(e, "DashScope Recognition streaming error: $msg")
         recognitionTaskSucceeded.set(false)
-        if (running.get()) {
-            running.set(false)
-            if (finalDelivered.compareAndSet(false, true)) {
-                try {
-                    listener.onError(
-                        context.getString(R.string.voice_error_failed) + ": $msg"
-                    )
-                } catch (t: Throwable) {
-                    Timber.e(t, "notify error failed")
-                }
+        running.set(false)
+        // stop() 等待终稿期间的 SDK 报错同样必须上报 onError
+        if (!cancelled.get() && finalDelivered.compareAndSet(false, true)) {
+            try {
+                listener.onError(
+                    context.getString(R.string.voice_error_failed) + ": $msg"
+                )
+            } catch (t: Throwable) {
+                Timber.e(t, "notify error failed")
             }
         }
         finalResultDeferred?.complete(null)
@@ -491,22 +506,23 @@ class DashscopeStreamAsrEngine(
         (this in 'a'..'z') || (this in 'A'..'Z') || (this in '0'..'9')
 
     /**
-     * 冲刷预缓冲区
+     * 在 sendLock 内先按 FIFO 冲刷预缓冲再置 recognizerReady=true：
+     * 保证首批缓冲帧严格先于后续 appendPcm 帧发出，且无并发发送和尾帧滞留。
      */
-    private fun flushPrebuffer() {
-        var flushed: Array<ByteArray>? = null
-        synchronized(prebufferLock) {
-            if (prebuffer.isNotEmpty()) {
-                flushed = prebuffer.toTypedArray()
+    private fun markReadyAndFlush() {
+        synchronized(sendLock) {
+            if (!running.get()) {
                 prebuffer.clear()
+                return
             }
-        }
-        flushed?.forEach { b ->
-            sendAudioFrame(b)
+            while (prebuffer.isNotEmpty()) {
+                sendAudioFrame(prebuffer.removeFirst())
+            }
+            recognizerReady = true
         }
     }
 
-    /** 发送 PCM 音频帧。 */
+    /** 发送 PCM 音频帧（须在 [sendLock] 保护下调用）。 */
     private fun sendAudioFrame(audioChunk: ByteArray) {
         if (useRecognitionProtocol) {
             try {
@@ -534,22 +550,20 @@ class DashscopeStreamAsrEngine(
      */
     override fun appendPcm(pcm: ByteArray) {
         if (!running.get()) return
-        // 不调用 VAD/leveler；振幅由 VoiceInputAudioCapture.onLevel 经 VoiceInputManager 分发
-        if (!recognizerReady) {
-            synchronized(prebufferLock) {
+        synchronized(sendLock) {
+            if (!running.get()) return
+            if (!recognizerReady) {
                 prebuffer.addLast(pcm)
                 // 上限 20 帧（100ms/帧 ≈ 2s），超出丢弃最旧帧，避免建连慢时无限堆积
                 while (prebuffer.size > 20) prebuffer.removeFirst()
+            } else {
+                sendAudioFrame(pcm)
             }
-        } else {
-            flushPrebuffer()
-            sendAudioFrame(pcm)
         }
     }
 
     override fun stop() {
-        if (!running.get()) return
-        running.set(false)
+        if (!running.compareAndSet(true, false)) return
 
         // deferred 必须在 launch 之前同步赋值：否则自发 completed 在
         // running.set(false) 与协程体执行之间的窗口到达时，
@@ -561,16 +575,17 @@ class DashscopeStreamAsrEngine(
         // 采集已由外部停止（VoiceInputManager 先停 capture，再调本方法触发最终识别）
         scope.launch(Dispatchers.IO) {
             try {
-                // 通知 UI：录音阶段结束，可复位麦克风按钮
+                // 通知 UI：录音阶段结束
                 try {
                     listener.onStopped()
                 } catch (t: Throwable) {
                     Timber.e(t, "notify stopped failed")
                 }
 
-                if (recognizer == null && conversation == null && !recognizerReady) {
-                    // 引擎未就绪（建连期间即被 stop）：没有可停的实例，
-                    // 也不会有 final 返回，跳过 6s await 直接走兜底投递
+                if (!recognizerReady) {
+                    // 连接尚未就绪（建连期间即被 stop）：取消建连并立即走兜底投递，
+                    // 不对未就绪连接并发调 stop()/commit()，也不空等 6s 超时
+                    controlJob?.cancel()
                     deliverStopFallback(resultDeferred, "engine_not_ready")
                 } else {
                     // recognizer.stop()/conversation.commit() 是可能长时间阻塞的
@@ -598,10 +613,11 @@ class DashscopeStreamAsrEngine(
                     val awaited =
                         withTimeoutOrNull(FINAL_RESULT_TIMEOUT_MS) { resultDeferred.await() }
                     stopTrigger.cancel()
-                    if (awaited == null && finalDelivered.compareAndSet(false, true)) {
-                        // 超时未收到 onComplete：连接状态未知，不可归还复用
+                    if (awaited == null && !cancelled.get() &&
+                        finalDelivered.compareAndSet(false, true)
+                    ) {
+                        // 超时未收到 onComplete（且未先走 onError）：连接状态未知，不可归还复用
                         recognitionTaskSucceeded.set(false)
-                        // 超时后使用当前文本作为兜底结果
                         val fallbackText =
                             (finalTranscript ?: (currentTurnText + currentTurnStash)).trim()
                         try {
@@ -618,12 +634,29 @@ class DashscopeStreamAsrEngine(
                     resultDeferred.complete(finalTranscript)
                 }
                 finalResultDeferred = null
-                val canReuse = useRecognitionProtocol && recognitionTaskSucceeded.get()
+                val canReuse = !cancelled.get() &&
+                    useRecognitionProtocol &&
+                    recognitionTaskSucceeded.get()
                 safeClose(
                     disposeRecognition = !canReuse,
                     reason = if (canReuse) "task_finished" else "stop_no_complete"
                 )
             }
+        }
+    }
+
+    /**
+     * 取消废弃会话：立即断开连接并释放资源，不再发 commit/stop、不空等 6s 超时、不上报错误。
+     */
+    override fun cancel() {
+        cancelled.set(true)
+        running.set(false)
+        finalDelivered.set(true)
+        recognitionTaskSucceeded.set(false)
+        controlJob?.cancel()
+        finalResultDeferred?.complete(null)
+        scope.launch(Dispatchers.IO) {
+            safeClose(disposeRecognition = true, reason = "cancelled")
         }
     }
 
@@ -634,7 +667,7 @@ class DashscopeStreamAsrEngine(
         Timber.d("deliver stop fallback: $error")
         recognitionTaskSucceeded.set(false)
         val fallbackText = (currentTurnText + currentTurnStash).trim()
-        if (finalDelivered.compareAndSet(false, true)) {
+        if (!cancelled.get() && finalDelivered.compareAndSet(false, true)) {
             try {
                 listener.onFinal(fallbackText)
             } catch (notifyError: Throwable) {
@@ -651,7 +684,10 @@ class DashscopeStreamAsrEngine(
      *   false 且任务已 onComplete 时归还到进程内缓存以复用 WebSocket。
      */
     private fun safeClose(disposeRecognition: Boolean, reason: String) {
-        recognizerReady = false
+        synchronized(sendLock) {
+            recognizerReady = false
+            prebuffer.clear()
+        }
         try {
             conversation?.close()
         } catch (t: Throwable) {
@@ -741,21 +777,13 @@ internal fun buildDashRecognitionParam(
 // 模型 ID 常量与判定函数（移植自 BiBi Prefs.kt / DashScopePrefsCompat.kt）
 // ========================================================================
 
-// 模型 ID 常量（来自 BiBi Prefs.kt L2477-2489；CTO 修订：BiBi 的
-// DASH_MODEL_QWEN_AUDIO_REALTIME / _31_REALTIME 实际值为 "-streaming" 后缀）
+// 流式模型 ID 常量
 internal const val DASH_MODEL_FUN_ASR_REALTIME = "fun-asr-realtime"
-internal const val DASH_MODEL_FUN_ASR_FLASH = "fun-asr-flash-2026-06-15"
-internal const val DASH_MODEL_QWEN_AUDIO_FLASH = "qwen-audio-3.0-asr-flash"
-internal const val DASH_MODEL_QWEN_AUDIO_STREAMING =
-    "qwen-audio-3.0-asr-flash-streaming" // =BiBi DASH_MODEL_QWEN_AUDIO_REALTIME
-internal const val DASH_MODEL_QWEN_AUDIO_31_FLASH = "qwen-audio-3.1-asr-flash"
-internal const val DASH_MODEL_QWEN_AUDIO_31_STREAMING =
-    "qwen-audio-3.1-asr-flash-streaming" // =BiBi DASH_MODEL_QWEN_AUDIO_31_REALTIME
+internal const val DASH_MODEL_QWEN_AUDIO_STREAMING = "qwen-audio-3.0-asr-flash-streaming"
+internal const val DASH_MODEL_QWEN_AUDIO_31_STREAMING = "qwen-audio-3.1-asr-flash-streaming"
 internal const val DASH_MODEL_QWEN_AUDIO_31_MESSAGE = "qwen-audio-3.1-asr-flash-message"
-internal const val DASH_MODEL_QWEN3_REALTIME = "qwen3-asr-flash-realtime" // OmniRealtime
-internal const val DASH_MODEL_QWEN3_FLASH = "qwen3-asr-flash"
+internal const val DASH_MODEL_QWEN3_REALTIME = "qwen3-asr-flash-realtime"
 
-/** CTO 修订：默认必须是流式模型（BiBi 的 DEFAULT_DASH_MODEL 是非流式 flash）。 */
 internal const val DEFAULT_DASH_MODEL = DASH_MODEL_QWEN_AUDIO_STREAMING
 
 private const val DASH_LEGACY_QWEN3_REALTIME_VERSIONED_MODEL =
@@ -772,7 +800,7 @@ internal fun normalizeDashAsrModel(model: String): String {
     }
 }
 
-/** Recognition WebSocket 流式模型集合（按 BiBi isRecognitionStreamingModel 真实实现）。 */
+/** Recognition WebSocket 流式模型集合。 */
 internal fun isRecognitionStreamingModel(model: String): Boolean =
     normalizeDashAsrModel(model).let {
         it.equals(DASH_MODEL_FUN_ASR_REALTIME, ignoreCase = true) ||
@@ -785,11 +813,9 @@ internal fun isRecognitionStreamingModel(model: String): Boolean =
 internal fun isQwen3RealtimeModel(model: String): Boolean =
     normalizeDashAsrModel(model).equals(DASH_MODEL_QWEN3_REALTIME, ignoreCase = true)
 
-/** 支持 language_hints 的 Qwen-Audio 模型（不含 message：文档注明不支持）。 */
+/** 支持 language_hints 的 Qwen-Audio 流式模型（不含 message：文档注明不支持）。 */
 internal fun isQwenAudioModel(model: String): Boolean = normalizeDashAsrModel(model).let {
-    it.equals(DASH_MODEL_QWEN_AUDIO_31_FLASH, ignoreCase = true) ||
-        it.equals(DASH_MODEL_QWEN_AUDIO_FLASH, ignoreCase = true) ||
-        it.equals(DASH_MODEL_QWEN_AUDIO_31_STREAMING, ignoreCase = true) ||
+    it.equals(DASH_MODEL_QWEN_AUDIO_31_STREAMING, ignoreCase = true) ||
         it.equals(DASH_MODEL_QWEN_AUDIO_STREAMING, ignoreCase = true)
 }
 

@@ -41,3 +41,7 @@
 # OkHttp & WebSocket（dashscope-sdk-java 传递依赖）
 -dontwarn okhttp3.**
 -dontwarn okio.**
+
+# sherpa-onnx JNI 类（AAR 内 proguard.txt 为空；native JNI 反射读取配置字段并构造结果类）
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**

@@ -346,9 +346,9 @@
     <string name="voice_error_no_api_key">DashScope API key is not set</string>
     <string name="voice_input_settings">Voice Input</string>
     <string name="voice_model_fun_asr_realtime">FunASR Realtime</string>
-    <string name="voice_model_qwen_audio_streaming">Qwen-Audio 3.0 Streaming (default)</string>
+    <string name="voice_model_qwen_audio_streaming">Qwen-Audio 3.0 Streaming</string>
     <string name="voice_model_qwen_audio_31_streaming">Qwen-Audio 3.1 Streaming</string>
-    <string name="voice_model_qwen_audio_31_message">Qwen-Audio 3.1 Message</string>
+    <string name="voice_model_qwen_audio_31_message">Qwen-Audio 3.1 Message (default)</string>
     <string name="voice_model_qwen3_realtime">Qwen3-ASR Realtime</string>
     <string name="voice_provider_siliconflow">SiliconFlow Free Service</string>
     <string name="voice_sf_api_key">SiliconFlow API Key</string>
@@ -387,6 +387,7 @@
 
     <!-- SenseVoice prefs titles -->
     <string name="voice_sv_download_model">Download / Update Model</string>
+    <string name="voice_sv_redownload_confirm">The local model is already ready. Re-download (~228 MB)?</string>
     <string name="voice_sv_use_mirror">Use China mirror (gh-proxy.com)</string>
     <string name="voice_sv_clear_model">Delete local model</string>
     <string name="voice_sv_clear_model_summary">Free ~228 MB of storage</string>

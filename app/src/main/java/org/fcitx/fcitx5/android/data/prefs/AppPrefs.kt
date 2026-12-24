@@ -12,6 +12,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.edit
 import androidx.preference.PreferenceDataStore
 import androidx.preference.PreferenceManager
+import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.InputFeedbacks.InputFeedbackMode
 import org.fcitx.fcitx5.android.input.candidates.expanded.ExpandedCandidateStyle
@@ -376,15 +377,32 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
     }
 
     inner class Voice : ManagedPreferenceCategory(R.string.voice_input_settings, sharedPreferences) {
-        // API key 存独立 SP 文件 voice_secrets.xml（明文，见规格 §6-R1），经
-        // data_extraction_rules/full_backup_content 排除以免进入云备份；
+        // Direct Boot 锁屏态不可访问 CE（Credential-Encrypted）存储，直接调用
+        // appContext.getSharedPreferences 会抛 IllegalStateException 导致键盘启动崩溃；
+        // 锁屏态回退到只读空 SP（解锁后 FcitxApplication.unlockReceiver 会自动重启进程）
+        private val isDirectBoot = FcitxApplication.getInstance().isDirectBootMode
+
+        // API key 存独立 SP 文件 voice_secrets.xml（明文，经 data_extraction_rules /
+        // full_backup_content / UserDataManager 排除以免进入云备份和导出包）；
         // 不得出现在代码字面量/BuildConfig。
-        private val voiceSecrets =
+        private val voiceSecrets: SharedPreferences = if (isDirectBoot) {
+            EmptyReadOnlySharedPreferences
+        } else {
             appContext.getSharedPreferences(VOICE_SECRETS_PREFS_NAME, Context.MODE_PRIVATE)
+        }
+
+        internal fun registerSecretsListener(
+            listener: SharedPreferences.OnSharedPreferenceChangeListener
+        ) {
+            if (!isDirectBoot) {
+                voiceSecrets.registerOnSharedPreferenceChangeListener(listener)
+            }
+        }
 
         // androidx Preference UI 的读写也路由到 voice_secrets，绕过默认 SP
         private val voiceSecretsDataStore = object : PreferenceDataStore() {
             override fun putString(key: String, value: String?) {
+                if (isDirectBoot) return
                 voiceSecrets.edit { putString(key, value) }
             }
 
@@ -394,20 +412,23 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
 
         init {
             // 迁移：旧版本误存默认 SP（会被云备份带走）的 key 挪到 voice_secrets 并清除。
+            // Direct Boot 锁屏态跳过（此时 sharedPreferences 为 DE 存储且 CE 不可用）；
             // 仅旧值非空且 voice_secrets 尚无值时写入，防覆盖用户新值；
             // 旧值可能不是 String（ClassCastException），runCatching 兜底；
             // 无论迁移成败始终移除旧键；commit() 保证 crash 窗口内不丢一致性。
-            val legacyKey = "voice_input_dashscope_api_key"
-            val legacyValue = runCatching {
-                sharedPreferences.getString(legacyKey, "")
-            }.getOrNull()
-            if (!legacyValue.isNullOrEmpty() &&
-                voiceSecrets.getString(legacyKey, "").isNullOrEmpty()
-            ) {
-                voiceSecrets.edit(commit = true) { putString(legacyKey, legacyValue) }
-            }
-            if (sharedPreferences.contains(legacyKey)) {
-                sharedPreferences.edit(commit = true) { remove(legacyKey) }
+            if (!isDirectBoot) {
+                val legacyKey = "voice_input_dashscope_api_key"
+                val legacyValue = runCatching {
+                    sharedPreferences.getString(legacyKey, "")
+                }.getOrNull()
+                if (!legacyValue.isNullOrEmpty() &&
+                    voiceSecrets.getString(legacyKey, "").isNullOrEmpty()
+                ) {
+                    voiceSecrets.edit(commit = true) { putString(legacyKey, legacyValue) }
+                }
+                if (sharedPreferences.contains(legacyKey)) {
+                    sharedPreferences.edit(commit = true) { remove(legacyKey) }
+                }
             }
         }
 
@@ -554,7 +575,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 enableUiOn = {
                     preferredVoiceInput.getValue() ==
                         VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID &&
-                    voice.voiceInputVolcUseNewAuth.getValue()
+                    voiceInputVolcUseNewAuth.getValue()
                 }
             ).registerUi()
             ManagedPreferenceUi.EditTextPassword(
@@ -565,7 +586,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 enableUiOn = {
                     preferredVoiceInput.getValue() ==
                         VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID &&
-                    !voice.voiceInputVolcUseNewAuth.getValue()
+                    !voiceInputVolcUseNewAuth.getValue()
                 }
             ).registerUi()
             ManagedPreferenceUi.EditTextPassword(
@@ -576,7 +597,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 enableUiOn = {
                     preferredVoiceInput.getValue() ==
                         VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID &&
-                    !voice.voiceInputVolcUseNewAuth.getValue()
+                    !voiceInputVolcUseNewAuth.getValue()
                 }
             ).registerUi()
         }
@@ -710,12 +731,45 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         fun init(sharedPreferences: SharedPreferences) {
             if (instance != null)
                 return
-            instance = AppPrefs(sharedPreferences)
-            sharedPreferences.registerOnSharedPreferenceChangeListener(getInstance().onSharedPreferenceChangeListener)
+            val prefs = AppPrefs(sharedPreferences)
+            instance = prefs
+            sharedPreferences.registerOnSharedPreferenceChangeListener(prefs.onSharedPreferenceChangeListener)
+            prefs.voice.registerSecretsListener(prefs.onSharedPreferenceChangeListener)
         }
 
         fun getInstance() = instance!!
     }
+}
+
+/**
+ * Direct Boot 锁屏态替代 CE voice_secrets 的只读空 SharedPreferences。
+ * 保证锁屏态不访问 CE 存储、不抛异常，所有密钥读取返回默认值。
+ */
+private object EmptyReadOnlySharedPreferences : SharedPreferences {
+    private val noOpEditor = object : SharedPreferences.Editor {
+        override fun putString(key: String?, value: String?) = this
+        override fun putStringSet(key: String?, values: MutableSet<String>?) = this
+        override fun putInt(key: String?, value: Int) = this
+        override fun putLong(key: String?, value: Long) = this
+        override fun putFloat(key: String?, value: Float) = this
+        override fun putBoolean(key: String?, value: Boolean) = this
+        override fun remove(key: String?) = this
+        override fun clear() = this
+        override fun commit() = false
+        override fun apply() {}
+    }
+
+    override fun getAll(): MutableMap<String, *> = mutableMapOf<String, Any>()
+    override fun getString(key: String?, defValue: String?): String? = defValue
+    override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+    override fun getInt(key: String?, defValue: Int): Int = defValue
+    override fun getLong(key: String?, defValue: Long): Long = defValue
+    override fun getFloat(key: String?, defValue: Float): Float = defValue
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean = defValue
+    override fun contains(key: String?): Boolean = false
+    override fun edit(): SharedPreferences.Editor = noOpEditor
+    override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+    override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
 }
 
 /**

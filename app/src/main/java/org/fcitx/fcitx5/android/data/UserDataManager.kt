@@ -40,10 +40,13 @@ object UserDataManager {
         srcDir: File,
         destPrefix: String,
         dest: ZipOutputStream,
+        includeDir: (File) -> Boolean = { true },
         includeFile: (File) -> Boolean = { true }
     ) {
         dest.putNextEntry(ZipEntry("$destPrefix/"))
-        srcDir.walkTopDown().forEach { f ->
+        srcDir.walkTopDown().onEnter { dir ->
+            dir == srcDir || includeDir(dir)
+        }.forEach { f ->
             val related = f.relativeTo(srcDir)
             if (related.path != "") {
                 if (f.isFile && !includeFile(f)) {
@@ -76,8 +79,13 @@ object UserDataManager {
             }
             // databases
             writeFileTree(dataBasesDir, "databases", zipStream)
-            // external
-            writeFileTree(externalDir, "external", zipStream)
+            // external（排除 ~228MB 的本地 SenseVoice 可重下模型目录，与系统备份规则保持一致）
+            writeFileTree(
+                srcDir = externalDir,
+                destPrefix = "external",
+                dest = zipStream,
+                includeDir = { dir -> dir.name != "sensevoice" }
+            )
             // recently_used moved to SharedPreference and should not be exported
             // metadata
             zipStream.putNextEntry(ZipEntry("metadata.json"))

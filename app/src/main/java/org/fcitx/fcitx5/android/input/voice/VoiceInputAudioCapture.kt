@@ -13,6 +13,7 @@ import android.media.MediaRecorder
 import androidx.core.content.ContextCompat
 import org.fcitx.fcitx5.android.R
 import timber.log.Timber
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 // Mic capture for the IME's voice-input AIDL bridge.
@@ -44,7 +45,7 @@ class VoiceInputAudioCapture(
                 PackageManager.PERMISSION_GRANTED
     }
 
-    @Volatile private var recorder: AudioRecord? = null
+    private val recorderRef = AtomicReference<AudioRecord?>(null)
     @Volatile private var worker: Thread? = null
     @Volatile private var running = false
 
@@ -73,18 +74,22 @@ class VoiceInputAudioCapture(
         } catch (e: SecurityException) {
             onError(context.getString(R.string.voice_error_audio_construct, e.message))
             return false
+        } catch (e: IllegalArgumentException) {
+            onError(context.getString(R.string.voice_error_audio_construct, e.message))
+            return false
         }
         if (rec.state != AudioRecord.STATE_INITIALIZED) {
             rec.release()
             onError(context.getString(R.string.voice_error_audio_not_init))
             return false
         }
-        recorder = rec
+        recorderRef.set(rec)
         running = true
         try {
             rec.startRecording()
         } catch (e: IllegalStateException) {
-            rec.release(); recorder = null; running = false
+            recorderRef.getAndSet(null)?.release()
+            running = false
             onError(context.getString(R.string.voice_error_audio_start_failed, e.message))
             return false
         }
@@ -105,8 +110,9 @@ class VoiceInputAudioCapture(
             }
             var silentFrames = 0
             try {
-                while (running && recorder != null) {
-                    val read = recorder?.read(buf, 0, chunkBytes) ?: break
+                while (running) {
+                    val activeRec = recorderRef.get() ?: break
+                    val read = activeRec.read(buf, 0, chunkBytes)
                     if (read < 0) {
                         // ERROR_INVALID_OPERATION/BAD_VALUE/DEAD_OBJECT/ERROR 统一上报：
                         // 只报一次（随后 break），stop() 途中产生的负值不上报
@@ -141,13 +147,19 @@ class VoiceInputAudioCapture(
                 }
             } catch (e: Throwable) {
                 Timber.w(e, "capture thread crashed")
+                if (running) {
+                    onError(
+                        context.getString(R.string.voice_error_failed) +
+                            ": ${e.message.orEmpty().take(80)}"
+                    )
+                }
             } finally {
-                // 读错误/异常退出也要释放录音器并复位标志，避免静默死采集占用麦克风
-                val rec = recorder
-                recorder = null
-                try { rec?.stop() } catch (_: Exception) {}
-                try { rec?.release() } catch (_: Exception) {}
+                // 由采集线程退出时原子取走并释放 AudioRecord，避免 stop() 在 read() 期间并发 release
                 running = false
+                recorderRef.getAndSet(null)?.let { r ->
+                    try { r.stop() } catch (_: Exception) {}
+                    try { r.release() } catch (_: Exception) {}
+                }
             }
         }
         Timber.i("VoiceInputAudioCapture started: config=$config minBuf=$minBuf chunkBytes=$chunkBytes")
@@ -156,14 +168,17 @@ class VoiceInputAudioCapture(
 
     fun stop() {
         running = false
-        val rec = recorder
-        recorder = null
-        try { rec?.stop() } catch (_: Exception) {}
-        try { rec?.release() } catch (_: Exception) {}
+        // 先调 stop() 唤醒阻塞中的 read()，待采集线程退出后再兜底 release()，
+        // 严禁在 read() 仍在执行时直接 release()
+        try { recorderRef.get()?.stop() } catch (_: Exception) {}
         worker?.let {
             try { it.join(300) } catch (_: InterruptedException) {}
         }
         worker = null
+        recorderRef.getAndSet(null)?.let { r ->
+            try { r.stop() } catch (_: Exception) {}
+            try { r.release() } catch (_: Exception) {}
+        }
     }
 
     private fun rmsOf(buf: ByteArray, len: Int): Int {

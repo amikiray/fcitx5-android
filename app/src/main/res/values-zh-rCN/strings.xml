@@ -346,9 +346,9 @@
     <string name="voice_error_no_api_key">未设置 DashScope API 密钥</string>
     <string name="voice_input_settings">语音输入</string>
     <string name="voice_model_fun_asr_realtime">FunASR 实时</string>
-    <string name="voice_model_qwen_audio_streaming">Qwen-Audio 3.0 流式（默认）</string>
+    <string name="voice_model_qwen_audio_streaming">Qwen-Audio 3.0 流式</string>
     <string name="voice_model_qwen_audio_31_streaming">Qwen-Audio 3.1 流式</string>
-    <string name="voice_model_qwen_audio_31_message">Qwen-Audio 3.1 消息</string>
+    <string name="voice_model_qwen_audio_31_message">Qwen-Audio 3.1 消息（默认）</string>
     <string name="voice_model_qwen3_realtime">Qwen3-ASR 实时</string>
     <string name="voice_provider_siliconflow">SiliconFlow 免费服务</string>
     <string name="voice_sf_api_key">SiliconFlow API Key</string>
@@ -387,6 +387,7 @@
 
     <!-- SenseVoice prefs titles -->
     <string name="voice_sv_download_model">下载/更新模型</string>
+    <string name="voice_sv_redownload_confirm">本地模型已就绪，确定重新下载（约 228 MB）？</string>
     <string name="voice_sv_use_mirror">使用国内镜像（gh-proxy.com）</string>
     <string name="voice_sv_clear_model">删除本地模型</string>
     <string name="voice_sv_clear_model_summary">释放约 228 MB 存储空间</string>

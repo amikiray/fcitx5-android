@@ -152,16 +152,26 @@ abstract class ManagedPreferenceUi<T : Preference>(
             setTitle(this@SenseVoiceModelDownload.title)
             // 初始 summary；后续由 fragment 侧 collect downloadState 更新
             summary = context.getString(R.string.voice_sv_model_status_missing)
-            setOnPreferenceClickListener {
+            setOnPreferenceClickListener { pref ->
                 when (SenseVoiceModelManager.downloadState.value) {
                     is SenseVoiceModelManager.DownloadState.Downloading,
                     is SenseVoiceModelManager.DownloadState.Verifying -> {
                         SenseVoiceModelManager.cancelDownload()
                     }
                     else -> {
-                        val prefs = AppPrefs.getInstance()
-                        val useMirror = prefs.voice.voiceInputSvUseMirror.getValue()
-                        SenseVoiceModelManager.startDownload(it.context, useMirror)
+                        val useMirror = AppPrefs.getInstance().voice.voiceInputSvUseMirror.getValue()
+                        if (SenseVoiceModelManager.modelFilesExist(pref.context)) {
+                            AlertDialog.Builder(pref.context)
+                                .setTitle(R.string.voice_sv_download_model)
+                                .setMessage(R.string.voice_sv_redownload_confirm)
+                                .setPositiveButton(android.R.string.ok) { _, _ ->
+                                    SenseVoiceModelManager.startDownload(pref.context, useMirror)
+                                }
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .show()
+                        } else {
+                            SenseVoiceModelManager.startDownload(pref.context, useMirror)
+                        }
                     }
                 }
                 true

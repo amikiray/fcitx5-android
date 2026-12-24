@@ -246,8 +246,11 @@ object SenseVoiceModelManager {
         cleanupTmpFiles(dir)
         val url = SenseVoiceModelSpec.zipUrl(useMirror)
         val request = Request.Builder().url(url).get().build()
+        coroutineContext.ensureActive()
         val call = httpClient.newCall(request)
         activeCall = call
+        // 避免 cancelDownload() 在 newCall 之前到达导致本次请求未被中断
+        coroutineContext.ensureActive()
         try {
             call.execute().use { resp ->
                 if (!resp.isSuccessful) {
@@ -280,6 +283,7 @@ object SenseVoiceModelManager {
                             val (tmpFile, _) = target
                             tmpFile.outputStream().use { out ->
                                 while (true) {
+                                    coroutineContext.ensureActive()
                                     val n = zis.read(buf)
                                     if (n < 0) break
                                     out.write(buf, 0, n)
@@ -369,9 +373,10 @@ object SenseVoiceModelManager {
                 tmp.copyTo(dest, overwrite = true)
                 tmp.delete()
             }
-            // 落位完成：清掉该路径的旧 sha256 缓存条目
-            // （新文件元数据本就不命中，此为防陈旧条目堆积）
+            // 落位完成：清理该路径的旧缓存并直接写入刚验过的 sha256，
+            // 避免紧接着的 checkStatus() 对 239MB 文件重复全量哈希一次
             hashCache.keys.removeIf { it.first == dest.absolutePath }
+            hashCache[Triple(dest.absolutePath, dest.length(), dest.lastModified())] = spec.sha256
         } catch (t: Throwable) {
             tmp.delete()
             if (destTouched) dest.delete()
