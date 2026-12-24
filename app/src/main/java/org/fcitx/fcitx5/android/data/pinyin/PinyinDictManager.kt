@@ -42,11 +42,19 @@ object PinyinDictManager {
         builtin.sortBy { it.name }
         val user = mutableListOf<PinyinDictionary>()
         pinyinDicDir.listFiles()?.forEach {
-            // a "<builtin>.dict.disable" in the user dir is the marker that
-            // disables a bundled dict; the builtin row already represents it
-            if (it.name.endsWith(".${LibIMEDictionary.DISABLE}") &&
-                it.name.dropLast(LibIMEDictionary.DISABLE.length + 1) in builtinFileNames
-            ) return@forEach
+            if (it.name.endsWith(".${LibIMEDictionary.DISABLE}")) {
+                // a "<builtin>.dict.disable" in the user dir is the marker that
+                // disables a bundled dict; the builtin row already represents it
+                if (it.name.dropLast(LibIMEDictionary.DISABLE.length + 1) in builtinFileNames) {
+                    return@forEach
+                }
+                // Clean up orphaned 0-byte disable markers left over from previously bundled
+                // dicts (e.g. upgrading from versions that shipped built-in zhwiki dicts).
+                if (it.isFile && it.length() == 0L) {
+                    it.delete()
+                    return@forEach
+                }
+            }
             PinyinDictionary.new(it)?.let { dict ->
                 if (dict is LibIMEDictionary) {
                     user.add(dict)
@@ -56,6 +64,62 @@ object PinyinDictManager {
         user.sortBy { it.name }
         return builtin + user
     }
+
+    fun findUserDictionary(dictName: String): LibIMEDictionary? {
+        if (!OnlinePinyinDict.isValidDictName(dictName)) return null
+        val enabledFile = File(pinyinDicDir, "$dictName.${PinyinDictionary.Type.LibIME.ext}")
+        if (enabledFile.isFile) return LibIMEDictionary(enabledFile)
+        val disabledFile = File(
+            pinyinDicDir,
+            "$dictName.${PinyinDictionary.Type.LibIME.ext}.${LibIMEDictionary.DISABLE}"
+        )
+        if (disabledFile.isFile) return LibIMEDictionary(disabledFile)
+        return null
+    }
+
+    fun createTempDownloadFile(dictName: String): File {
+        require(OnlinePinyinDict.isValidDictName(dictName)) { "Invalid dictionary name: $dictName" }
+        pinyinDicDir.mkdirs()
+        return File(pinyinDicDir, ".$dictName.${System.nanoTime()}.dict.tmp")
+    }
+
+    fun cleanupOrphanedTempFiles(activeTempNames: Set<String> = emptySet()) {
+        pinyinDicDir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name.endsWith(".dict.tmp") && file.name !in activeTempNames) {
+                file.delete()
+            }
+        }
+    }
+
+    fun installDownloadedDict(tmpFile: File, dictName: String): Result<LibIMEDictionary> =
+        runCatching {
+            require(OnlinePinyinDict.isValidDictName(dictName)) {
+                "Invalid dictionary name: $dictName"
+            }
+            if (!OnlinePinyinDict.isValidLibImeDictFile(tmpFile)) {
+                throw IOException("Invalid LibIME dictionary binary format")
+            }
+            pinyinDicDir.mkdirs()
+            val dest = File(pinyinDicDir, "$dictName.${PinyinDictionary.Type.LibIME.ext}")
+            val disabled = File(
+                pinyinDicDir,
+                "$dictName.${PinyinDictionary.Type.LibIME.ext}.${LibIMEDictionary.DISABLE}"
+            )
+            // On POSIX/Android, renameTo within the same directory atomically replaces dest
+            // without exposing a window where neither old nor new dictionary exists.
+            if (!tmpFile.renameTo(dest)) {
+                if (dest.exists() && !dest.delete()) {
+                    throw IOException("Failed to replace existing dictionary: ${dest.name}")
+                }
+                tmpFile.copyTo(dest, overwrite = true)
+                tmpFile.delete()
+            }
+            disabled.delete()
+            Timber.d("Installed downloaded dictionary $dest")
+            LibIMEDictionary(dest)
+        }.onFailure {
+            tmpFile.delete()
+        }
 
     fun importFromFile(file: File): Result<LibIMEDictionary> = runCatching {
         val raw =

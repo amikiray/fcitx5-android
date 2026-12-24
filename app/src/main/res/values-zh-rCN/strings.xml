@@ -465,4 +465,31 @@
     <string name="voice_post_llm_model">LLM 模型</string>
     <string name="voice_post_llm_prompt">润色系统提示词（空=默认）</string>
     <string name="voice_post_llm_prompt_hint">留空使用内置去口语纠错提示词</string>
+
+    <!-- Online Pinyin Dictionaries -->
+    <string name="online_dict">在线词库</string>
+    <string name="import_local_dict">导入本地文件（.dict / .scel / .txt）</string>
+    <string name="online_dict_use_mirror">使用国内镜像加速（失败自动回退直连）</string>
+    <string name="online_dict_download">下载</string>
+    <string name="online_dict_update">更新</string>
+    <string name="online_dict_cancel">取消</string>
+    <string name="online_dict_resolving">连接中…</string>
+    <string name="online_dict_verifying">校验中…</string>
+    <string name="online_dict_installed">已安装 · %1$s</string>
+    <string name="online_dict_installed_disabled">已安装（已停用）· %1$s</string>
+    <string name="online_dict_download_failed">下载失败：%1$s</string>
+    <string name="online_dict_zhwiki_title">中文维基百科词库</string>
+    <string name="online_dict_zhwiki_summary">百科词条、专有名词、地名与各领域术语</string>
+    <string name="online_dict_zhwiktionary_title">中文维基词典</string>
+    <string name="online_dict_zhwiktionary_summary">汉语词语、成语与常用短语</string>
+    <string name="online_dict_web_slang_title">网络流行语</string>
+    <string name="online_dict_web_slang_summary">常见网络热词与流行语</string>
+    <string name="online_dict_custom_pinyin_title">百万常用自建词库</string>
+    <string name="online_dict_custom_pinyin_summary">wuhgit 百万级常用中文词库，覆盖日常、办公与科技</string>
+    <string name="online_dict_moegirl_title">萌娘百科词库</string>
+    <string name="online_dict_moegirl_summary">ACG、游戏、动漫与二次元专有名词</string>
+    <string name="online_dict_zhwikisource_title">中文维基文库</string>
+    <string name="online_dict_zhwikisource_summary">古籍、诗词、文言文与传统文献词汇</string>
+    <string name="online_dict_sougou_title">搜狗扩展大词库</string>
+    <string name="online_dict_sougou_summary">搜狗细胞词库合集，词量极大，按需下载</string>
 </resources>

@@ -465,4 +465,31 @@
     <string name="voice_post_llm_model">LLM Model</string>
     <string name="voice_post_llm_prompt">System Prompt (empty=default)</string>
     <string name="voice_post_llm_prompt_hint">Leave empty for built-in cleanup prompt</string>
+
+    <!-- Online Pinyin Dictionaries -->
+    <string name="online_dict">Online Dictionaries</string>
+    <string name="import_local_dict">Import local file (.dict / .scel / .txt)</string>
+    <string name="online_dict_use_mirror">Use China mirror (auto-fallback to GitHub)</string>
+    <string name="online_dict_download">Download</string>
+    <string name="online_dict_update">Update</string>
+    <string name="online_dict_cancel">Cancel</string>
+    <string name="online_dict_resolving">Connecting…</string>
+    <string name="online_dict_verifying">Verifying…</string>
+    <string name="online_dict_installed">Installed · %1$s</string>
+    <string name="online_dict_installed_disabled">Installed (disabled) · %1$s</string>
+    <string name="online_dict_download_failed">Failed: %1$s</string>
+    <string name="online_dict_zhwiki_title">Chinese Wikipedia (zhwiki)</string>
+    <string name="online_dict_zhwiki_summary">Encyclopedia entries, proper nouns, places and technical terms</string>
+    <string name="online_dict_zhwiktionary_title">Chinese Wiktionary (zhwiktionary)</string>
+    <string name="online_dict_zhwiktionary_summary">Chinese vocabulary, idioms and common phrases</string>
+    <string name="online_dict_web_slang_title">Chinese Web Slang</string>
+    <string name="online_dict_web_slang_summary">Popular internet slang and trending phrases</string>
+    <string name="online_dict_custom_pinyin_title">CustomPinyinDictionary</string>
+    <string name="online_dict_custom_pinyin_summary">Million-scale daily Chinese vocabulary (life, office, tech)</string>
+    <string name="online_dict_moegirl_title">Moegirlpedia (moegirl)</string>
+    <string name="online_dict_moegirl_summary">ACG, anime, games and subculture proper nouns</string>
+    <string name="online_dict_zhwikisource_title">Chinese Wikisource (zhwikisource)</string>
+    <string name="online_dict_zhwikisource_summary">Classical Chinese, poetry and historical literature terms</string>
+    <string name="online_dict_sougou_title">Sougou Extended Dictionary</string>
+    <string name="online_dict_sougou_summary">Large compiled Sougou cell dictionary collection (144 MB)</string>
 </resources>

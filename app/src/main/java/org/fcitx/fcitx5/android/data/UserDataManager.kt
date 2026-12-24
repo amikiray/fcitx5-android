@@ -83,13 +83,14 @@ object UserDataManager {
             )
             // databases
             writeFileTree(dataBasesDir, "databases", zipStream)
-            // external（排除 ~228MB 的本地 SenseVoice 可重下模型目录，与系统备份规则保持一致）
+            // external（排除 ~228MB 的本地 SenseVoice 可重下模型目录，以及未完成的词库临时文件）
             val senseVoiceDir = File(externalDir, "sensevoice")
             writeFileTree(
                 srcDir = externalDir,
                 destPrefix = "external",
                 dest = zipStream,
-                includeDir = { dir -> dir != senseVoiceDir }
+                includeDir = { dir -> dir != senseVoiceDir },
+                includeFile = { f -> !f.name.endsWith(".dict.tmp") }
             )
             // recently_used moved to SharedPreference and should not be exported
             // metadata
