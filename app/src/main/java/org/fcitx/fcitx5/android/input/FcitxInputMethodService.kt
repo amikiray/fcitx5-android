@@ -78,8 +78,9 @@ import org.fcitx.fcitx5.android.utils.styledColorOrDefault
 import org.fcitx.fcitx5.android.utils.styledFloat
 import org.fcitx.fcitx5.android.utils.withBatchEdit
 import splitties.bitflags.hasFlag
+import splitties.bitflags.minusFlag
+import splitties.bitflags.withFlag
 import splitties.dimensions.dp
-import splitties.resources.styledColor
 import timber.log.Timber
 import kotlin.math.max
 
@@ -235,7 +236,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         super.onCreate()
         decorView = window.window!!.decorView
         contentView = decorView.findViewById(android.R.id.content)
-        lastKnownConfig = resources.configuration
+        /**
+         * On Android 12 or older, `resources.configuration` or `onConfigurationChanged(newConfig)`
+         * would reuse the Configuration object, causing `lastKnownConfig` to change before diff
+         */
+        lastKnownConfig = Configuration(resources.configuration)
     }
 
     private fun handleFcitxEvent(event: FcitxEvent<*>) {
@@ -566,18 +571,32 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         shift: Boolean = false
     ) {
         var metaState = 0
-        if (alt) metaState = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
-        if (ctrl) metaState = metaState or KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
-        if (shift) metaState = metaState or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
         val eventTime = SystemClock.uptimeMillis()
-        if (alt) sendDownKeyEvent(eventTime, KeyEvent.KEYCODE_ALT_LEFT)
-        if (ctrl) sendDownKeyEvent(eventTime, KeyEvent.KEYCODE_CTRL_LEFT)
-        if (shift) sendDownKeyEvent(eventTime, KeyEvent.KEYCODE_SHIFT_LEFT)
+        if (alt) {
+            metaState = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
+            sendDownKeyEvent(eventTime, KeyEvent.KEYCODE_ALT_LEFT, metaState)
+        }
+        if (ctrl) {
+            metaState = metaState.withFlag(KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
+            sendDownKeyEvent(eventTime, KeyEvent.KEYCODE_CTRL_LEFT, metaState)
+        }
+        if (shift) {
+            metaState = metaState.withFlag(KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
+            sendDownKeyEvent(eventTime, KeyEvent.KEYCODE_SHIFT_LEFT, metaState)
+        }
         sendDownKeyEvent(eventTime, keyEventCode, metaState)
         sendUpKeyEvent(eventTime, keyEventCode, metaState)
-        if (shift) sendUpKeyEvent(eventTime, KeyEvent.KEYCODE_SHIFT_LEFT)
-        if (ctrl) sendUpKeyEvent(eventTime, KeyEvent.KEYCODE_CTRL_LEFT)
-        if (alt) sendUpKeyEvent(eventTime, KeyEvent.KEYCODE_ALT_LEFT)
+        if (shift) {
+            metaState = metaState.minusFlag(KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
+            sendUpKeyEvent(eventTime, KeyEvent.KEYCODE_SHIFT_LEFT, metaState)
+        }
+        if (ctrl) {
+            metaState = metaState.minusFlag(KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
+            sendUpKeyEvent(eventTime, KeyEvent.KEYCODE_CTRL_LEFT, metaState)
+        }
+        if (alt) {
+            sendUpKeyEvent(eventTime, KeyEvent.KEYCODE_ALT_LEFT)
+        }
     }
 
     fun applySelectionOffset(offsetStart: Int, offsetEnd: Int = 0) {
@@ -624,7 +643,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (diff and f != diff) {
             super.onConfigurationChanged(newConfig)
         }
-        lastKnownConfig = newConfig
+        lastKnownConfig = Configuration(newConfig)
     }
 
     override fun onWindowShown() {
