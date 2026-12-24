@@ -32,13 +32,21 @@ internal object SenseVoiceModelSpec {
         sha256 = "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
     )
 
-    // 单一 zip 源 + gh-proxy 镜像前缀
+    // 单一 zip 源 + 多国内镜像前缀自动回退列表（最后兜底直连 GitHub）
     const val MODEL_ZIP_URL =
         "https://github.com/BryceWG/BiBi-Keyboard/releases/download/models/" +
         "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.zip"
-    const val MIRROR_PREFIX = "https://gh-proxy.com/"
-    fun zipUrl(useMirror: Boolean): String =
-        if (useMirror) MIRROR_PREFIX + MODEL_ZIP_URL else MODEL_ZIP_URL
+    val MIRROR_PREFIXES: List<String> = listOf(
+        "https://gh-proxy.com/",
+        "https://ghfast.top/"
+    )
+
+    fun candidateZipUrls(useMirror: Boolean): List<String> =
+        if (useMirror) {
+            MIRROR_PREFIXES.map { it + MODEL_ZIP_URL } + MODEL_ZIP_URL
+        } else {
+            listOf(MODEL_ZIP_URL)
+        }
 }
 
 /**

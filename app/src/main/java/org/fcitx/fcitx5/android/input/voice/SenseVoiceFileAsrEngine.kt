@@ -25,7 +25,7 @@ import kotlin.coroutines.coroutineContext
 internal class SenseVoiceFileAsrEngine(
     context: Context,
     scope: CoroutineScope,
-    listener: StreamingAsrEngine.Listener
+    listener: VoiceAsrEngine.Listener
 ) : BaseFileAsrEngine(
     context = context,
     scope = scope,
@@ -98,22 +98,33 @@ internal class SenseVoiceFileAsrEngine(
         }
         if (cancelRequested) return
 
+        val segments = VoiceAudioSegmenter.segmentByEnergyPause(samples, SAMPLE_RATE)
         val timeoutMs = (totalBytes / 32L * 2 + DECODE_TIMEOUT_BASE_MS)
             .coerceAtMost(DECODE_TIMEOUT_MAX_MS)
-        val text = withTimeoutOrNull(timeoutMs) {
-            SenseVoiceRecognizerManager.decodeOffline(
-                modelPath = modelPath,
-                tokensPath = tokensPath,
-                samples = samples,
-                sampleRate = SAMPLE_RATE
-            )
+        val decodedSegments = withTimeoutOrNull(timeoutMs) {
+            val texts = ArrayList<String>(segments.size)
+            for (seg in segments) {
+                coroutineContext.ensureActive()
+                if (cancelRequested) return@withTimeoutOrNull null
+                val segText = SenseVoiceRecognizerManager.decodeOffline(
+                    modelPath = modelPath,
+                    tokensPath = tokensPath,
+                    samples = seg,
+                    sampleRate = SAMPLE_RATE
+                )
+                if (segText.isNotBlank()) {
+                    texts.add(segText.trim())
+                }
+            }
+            texts
         }
-        if (text == null) {
+        if (cancelRequested) return
+        if (decodedSegments == null) {
             listener.onError(timeoutErrorMessage())
             return
         }
         coroutineContext.ensureActive()
-        listener.onFinal(text.trim())
+        listener.onFinal(VoiceAudioSegmenter.joinSegments(decodedSegments))
     }
 }
 

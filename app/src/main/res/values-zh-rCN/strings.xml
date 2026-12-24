@@ -400,4 +400,69 @@
     <string name="voice_sv_model_downloading">下载中… %1$d%%（点击取消）</string>
     <string name="voice_sv_model_verifying">校验中…</string>
     <string name="voice_sv_model_error">失败：%1$s（点击重试）</string>
+    <string name="voice_sv_import_model">从本地导入模型（zip）</string>
+    <string name="voice_sv_import_model_summary">离线导入已下载的 SenseVoice 模型压缩包</string>
+
+    <!-- Voice v2 UI & Interaction -->
+    <string name="voice_overlay_connecting">正在连接…</string>
+    <string name="voice_overlay_hold_hint">松开发送 · 上滑取消</string>
+    <string name="voice_overlay_release_to_cancel">松开取消</string>
+    <string name="voice_overlay_tap_to_finish">点击结束</string>
+    <string name="voice_overlay_toggle_hint_timer">录音中 %1$s · 点击结束</string>
+    <string name="voice_action_finish">完成录音</string>
+    <string name="voice_status_processing">识别中…</string>
+    <string name="voice_action_undo">撤回语音</string>
+    <string name="voice_error_no_speech">未检测到语音</string>
+    <string name="voice_mic_permission_granted_toast">已授予麦克风权限，可开始语音输入</string>
+    <string name="voice_mic_permission_go_settings">麦克风权限已被拒绝，请前往应用详情页手动开启。</string>
+
+    <!-- Voice v2 Settings Groups -->
+    <string name="voice_settings_group_general">通用与权限</string>
+    <string name="voice_settings_group_audio">录音与交互</string>
+    <string name="voice_settings_group_engine">当前引擎配置</string>
+    <string name="voice_settings_group_post">文本后处理</string>
+
+    <!-- Audio focus / BT / VAD -->
+    <string name="voice_audio_focus_mode">录音时媒体音频处理</string>
+    <string name="voice_audio_focus_off">不干扰背景媒体</string>
+    <string name="voice_audio_focus_duck">压低背景音量（推荐）</string>
+    <string name="voice_audio_focus_pause">暂停背景媒体</string>
+    <string name="voice_prefer_bluetooth_mic">优先使用蓝牙麦克风</string>
+    <string name="voice_vad_auto_stop">切换模式静音自动结束</string>
+    <string name="voice_vad_auto_stop_off">关闭（手动结束）</string>
+    <string name="voice_vad_auto_stop_1_5s">停顿 1.5 秒</string>
+    <string name="voice_vad_auto_stop_2_0s">停顿 2.0 秒</string>
+    <string name="voice_vad_auto_stop_3_0s">停顿 3.0 秒</string>
+
+    <!-- DashScope extended options -->
+    <string name="voice_dashscope_prompt">热词 / 提示词</string>
+    <string name="voice_dashscope_prompt_hint">可填常用专有名词、人名等</string>
+    <string name="voice_dashscope_keep_dialect">保留方言表达</string>
+    <string name="voice_dashscope_disfluency_removal">自动去除语气词与口语重复</string>
+
+    <!-- OpenAI-Compatible ASR -->
+    <string name="voice_provider_openai_compat">OpenAI 兼容服务（Whisper / Groq / 自建）</string>
+    <string name="voice_openai_base_url">接口地址（Base URL）</string>
+    <string name="voice_openai_base_url_hint">如 https://api.openai.com/v1 或自建地址</string>
+    <string name="voice_openai_api_key">API Key</string>
+    <string name="voice_openai_model">识别模型</string>
+    <string name="voice_openai_model_hint">如 whisper-1、whisper-large-v3-turbo</string>
+    <string name="voice_openai_language">识别语言（空=自动）</string>
+    <string name="voice_openai_prompt">提示词（可选）</string>
+    <string name="voice_error_openai_unavailable">请先配置 OpenAI 兼容服务地址与 API Key</string>
+    <string name="voice_error_openai_timeout">OpenAI 兼容语音识别超时</string>
+    <string name="voice_error_openai_http">语音接口错误（HTTP %1$d：%2$s）</string>
+
+    <!-- Volcengine streaming -->
+    <string name="voice_volc_streaming">启用流式实时预览（SAUC v3）</string>
+
+    <!-- Post-processing & LLM polish -->
+    <string name="voice_post_strip_trailing_period">去除单句末尾句号</string>
+    <string name="voice_post_pangu_spacing">中英文/数字间自动加空格</string>
+    <string name="voice_post_llm_enabled">启用 LLM 文本润色</string>
+    <string name="voice_post_llm_base_url">LLM 接口地址（OpenAI 兼容）</string>
+    <string name="voice_post_llm_api_key">LLM API Key</string>
+    <string name="voice_post_llm_model">LLM 模型</string>
+    <string name="voice_post_llm_prompt">润色系统提示词（空=默认）</string>
+    <string name="voice_post_llm_prompt_hint">留空使用内置去口语纠错提示词</string>
 </resources>

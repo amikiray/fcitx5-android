@@ -138,6 +138,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
      */
     private var voiceComposingActive = false
 
+    /** 最近一次通过语音上屏的文本，供工具栏「撤回语音」做安全前缀校验后精确删除。 */
+    private var lastVoiceCommittedText: String? = null
+
     private fun resetComposingState() {
         composing.clear()
         composingText = FormattedText.Empty
@@ -435,6 +438,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     fun commitText(text: String, cursor: Int = -1) {
+        lastVoiceCommittedText = null
         val ic = currentInputConnection ?: return
         // when composing text equals commit content, finish composing text as-is
         if (composing.isNotEmpty() && composingText.toString() == text) {
@@ -521,6 +525,23 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             clearVoiceComposingText()
             commitText(text)
         }
+        lastVoiceCommittedText = text
+        InputFeedbacks.hapticFeedback(decorView)
+    }
+
+    /**
+     * 安全撤回最近一次语音上屏文本：仅当光标前紧邻的字符与上次语音上屏文本完全一致时
+     * 才执行 deleteSurroundingText，避免光标移动或手动编辑后误删其他内容。
+     */
+    fun undoLastVoiceCommit(): Boolean {
+        val text = lastVoiceCommittedText ?: return false
+        lastVoiceCommittedText = null
+        val ic = currentInputConnection ?: return false
+        val before = ic.getTextBeforeCursor(text.length, 0)?.toString() ?: return false
+        if (before != text) return false
+        val newPos = (selection.latest.start - text.length).coerceAtLeast(0)
+        selection.predict(newPos)
+        return ic.deleteSurroundingText(text.length, 0)
     }
 
     private fun sendDownKeyEvent(eventTime: Long, keyEventCode: Int, metaState: Int = 0) {
@@ -809,6 +830,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+        lastVoiceCommittedText = null
         if (VoiceInputManager.isActive() || voiceComposingActive) {
             // the voice preview belongs to the previous editor: drop it and stop
             // the session discarding its final, so a late transcript can't leak
@@ -1159,6 +1181,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     override fun onFinishInputView(finishingInput: Boolean) {
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
         decorLocationUpdated = false
+        lastVoiceCommittedText = null
         inputDeviceMgr.onFinishInputView()
         currentInputConnection?.apply {
             if (VoiceInputManager.isActive() || voiceComposingActive) {

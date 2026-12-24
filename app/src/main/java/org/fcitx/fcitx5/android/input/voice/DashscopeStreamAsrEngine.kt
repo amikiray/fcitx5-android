@@ -48,8 +48,10 @@ class DashscopeStreamAsrEngine(
     private val prompt: String,
     private val wsRealtimeUrl: String,
     private val wsInferenceUrl: String,
-    private val listener: StreamingAsrEngine.Listener
-) : StreamingAsrEngine {
+    private val listener: VoiceAsrEngine.Listener
+) : VoiceAsrEngine {
+
+    override val supportsPartial: Boolean = true
 
     companion object {
         private const val FINAL_RESULT_TIMEOUT_MS = 6000L

@@ -25,8 +25,12 @@ import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
 import org.fcitx.fcitx5.android.input.keyboard.SwipeSymbolDirection
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.popup.EmojiModifier
+import org.fcitx.fcitx5.android.input.voice.LlmPolishPostProcessor
+import org.fcitx.fcitx5.android.input.voice.OpenAiCompatFileAsrEngine
 import org.fcitx.fcitx5.android.input.voice.SfAsrModelEnum
+import org.fcitx.fcitx5.android.input.voice.VoiceAudioFocusMode
 import org.fcitx.fcitx5.android.input.voice.VoiceInputManager
+import org.fcitx.fcitx5.android.input.voice.VoiceSilenceAutoStopMode
 import org.fcitx.fcitx5.android.input.voice.VolcAsrModelEnum
 import org.fcitx.fcitx5.android.utils.DeviceUtil
 import org.fcitx.fcitx5.android.utils.appContext
@@ -432,9 +436,13 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             }
         }
 
+        // 内部状态：是否已向用户弹过一次麦克风权限申请（不进 UI）
+        val voiceMicPermissionPrompted =
+            ManagedPreference.PBool(
+                sharedPreferences, "voice_mic_permission_prompted", false
+            ).apply { register() }
+
         // provider 选择器置顶——本页所有 provider 配置项的可见性都由它门控。
-        // 默认内置 DashScope（仍需用户填 API key；未填时语音入口走
-        // voice_error_no_api_key 提示）。
         val preferredVoiceInput = voiceInputPreference(
             R.string.preferred_voice_input, "preferred_voice_input",
             VoiceInputManager.BUILTIN_PROVIDER_ID
@@ -446,24 +454,52 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 )
         }
 
-        // UI：EditTextPassword 掩码输入（init 块注册，保持 apiKey→model→language 顺序）。
+        // ---- 录音与交互（通用，跨引擎生效） ----
+
+        val voiceAudioFocusMode = enumList(
+            R.string.voice_audio_focus_mode,
+            "voice_audio_focus_mode",
+            VoiceAudioFocusMode.Duck
+        )
+
+        val voicePreferBluetoothMic = switch(
+            R.string.voice_prefer_bluetooth_mic,
+            "voice_prefer_bluetooth_mic",
+            false
+        )
+
+        val voiceVadAutoStop = enumList(
+            R.string.voice_vad_auto_stop,
+            "voice_vad_auto_stop",
+            VoiceSilenceAutoStopMode.Off
+        )
+
+        // partial 文本在编辑器内的实时预览模式（支持所有流式引擎：DashScope + 豆包流式）
+        val voiceInputPreviewMode = enumList(
+            R.string.voice_preview_mode,
+            "voice_input_preview_mode",
+            VoicePreviewMode.Auto
+        ) {
+            preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_PROVIDER_ID ||
+                (preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID &&
+                    voiceInputVolcStreaming.getValue())
+        }
+
+        // ---- DashScope 阿里百炼渠道 ----
+
         val voiceInputDashscopeApiKey =
             ManagedPreference.PString(
                 voiceSecrets, "voice_input_dashscope_api_key", ""
             ).apply { register() }
 
         init {
-            // CTO 修订（评审 M2）：enableUiOn 不绑定 showVoiceInputButton，
-            // 空格长按用户也需要配置入口；provider 细化后各项仅在对应
-            // builtin provider 被选中时可见（DashScope 三件套 ↔ SF 两件套）。
             ManagedPreferenceUi.EditTextPassword(
                 R.string.voice_dashscope_api_key,
                 voiceInputDashscopeApiKey.key,
                 "",
                 dataStore = voiceSecretsDataStore,
                 enableUiOn = {
-                    preferredVoiceInput.getValue() ==
-                        VoiceInputManager.BUILTIN_PROVIDER_ID
+                    preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_PROVIDER_ID
                 }
             ).registerUi()
         }
@@ -473,23 +509,9 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             "voice_input_dashscope_model",
             DashScopeModelEnum.QwenAudio31Message
         ) {
-            preferredVoiceInput.getValue() ==
-                VoiceInputManager.BUILTIN_PROVIDER_ID
+            preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_PROVIDER_ID
         }
 
-        // partial 文本在编辑器内的实时预览模式（详见 FcitxInputMethodService
-        // .setVoiceComposingText 的注释——远程桌面类 TYPE_NULL 编辑器会把
-        // composing 当 commit 转发造成双重输入）
-        val voiceInputPreviewMode = enumList(
-            R.string.voice_preview_mode,
-            "voice_input_preview_mode",
-            VoicePreviewMode.Auto
-        ) {
-            preferredVoiceInput.getValue() ==
-                VoiceInputManager.BUILTIN_PROVIDER_ID
-        }
-
-        // UI：EditTextString 普通输入。
         val voiceInputDashscopeLanguage =
             ManagedPreference.PString(
                 sharedPreferences, "voice_input_dashscope_language", ""
@@ -502,15 +524,46 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 "",
                 hint = R.string.voice_dashscope_language_hint,
                 enableUiOn = {
-                    preferredVoiceInput.getValue() ==
-                        VoiceInputManager.BUILTIN_PROVIDER_ID
+                    preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_PROVIDER_ID
                 }
             ).registerUi()
         }
 
-        // ---- SiliconFlow 免费渠道（仅 builtin_siliconflow provider 可见） ----
+        val voiceInputDashscopePrompt =
+            ManagedPreference.PString(
+                sharedPreferences, "voice_input_dashscope_prompt", ""
+            ).apply { register() }
 
-        // UI：EditTextPassword 掩码输入；与 DashScope key 同存 voice_secrets。
+        init {
+            ManagedPreferenceUi.EditTextString(
+                R.string.voice_dashscope_prompt,
+                voiceInputDashscopePrompt.key,
+                "",
+                hint = R.string.voice_dashscope_prompt_hint,
+                enableUiOn = {
+                    preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_PROVIDER_ID
+                }
+            ).registerUi()
+        }
+
+        val voiceInputDashscopeKeepDialect = switch(
+            R.string.voice_dashscope_keep_dialect,
+            "voice_input_dashscope_keep_dialect",
+            false
+        ) {
+            preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_PROVIDER_ID
+        }
+
+        val voiceInputDashscopeDisfluencyRemoval = switch(
+            R.string.voice_dashscope_disfluency_removal,
+            "voice_input_dashscope_disfluency_removal",
+            true
+        ) {
+            preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_PROVIDER_ID
+        }
+
+        // ---- SiliconFlow 免费渠道 ----
+
         val voiceInputSfApiKey =
             ManagedPreference.PString(
                 voiceSecrets, "voice_input_sf_api_key", ""
@@ -523,8 +576,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 "",
                 dataStore = voiceSecretsDataStore,
                 enableUiOn = {
-                    preferredVoiceInput.getValue() ==
-                        VoiceInputManager.BUILTIN_SF_PROVIDER_ID
+                    preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_SF_PROVIDER_ID
                 }
             ).registerUi()
         }
@@ -534,13 +586,83 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             "voice_input_sf_model",
             SfAsrModelEnum.SenseVoiceSmall
         ) {
-            preferredVoiceInput.getValue() ==
-                VoiceInputManager.BUILTIN_SF_PROVIDER_ID
+            preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_SF_PROVIDER_ID
         }
 
-        // ---- Volc 火山引擎渠道（仅 builtin_volc provider 可见） ----
+        // ---- OpenAI 兼容 ASR 渠道（OpenAI / Groq / 自建 Whisper） ----
 
-        // 三 key 全部进 voiceSecrets
+        val voiceInputOpenAiBaseUrl =
+            ManagedPreference.PString(
+                sharedPreferences,
+                "voice_input_openai_base_url",
+                OpenAiCompatFileAsrEngine.DEFAULT_ENDPOINT
+            ).apply { register() }
+
+        val voiceInputOpenAiApiKey =
+            ManagedPreference.PString(
+                voiceSecrets, "voice_input_openai_api_key", ""
+            ).apply { register() }
+
+        val voiceInputOpenAiModel =
+            ManagedPreference.PString(
+                sharedPreferences,
+                "voice_input_openai_model",
+                OpenAiCompatFileAsrEngine.DEFAULT_MODEL
+            ).apply { register() }
+
+        val voiceInputOpenAiLanguage =
+            ManagedPreference.PString(
+                sharedPreferences, "voice_input_openai_language", ""
+            ).apply { register() }
+
+        val voiceInputOpenAiPrompt =
+            ManagedPreference.PString(
+                sharedPreferences, "voice_input_openai_prompt", ""
+            ).apply { register() }
+
+        init {
+            val isOpenAi: () -> Boolean = {
+                preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_OPENAI_PROVIDER_ID
+            }
+            ManagedPreferenceUi.EditTextString(
+                R.string.voice_openai_base_url,
+                voiceInputOpenAiBaseUrl.key,
+                OpenAiCompatFileAsrEngine.DEFAULT_ENDPOINT,
+                hint = R.string.voice_openai_base_url_hint,
+                enableUiOn = isOpenAi
+            ).registerUi()
+            ManagedPreferenceUi.EditTextPassword(
+                R.string.voice_openai_api_key,
+                voiceInputOpenAiApiKey.key,
+                "",
+                dataStore = voiceSecretsDataStore,
+                enableUiOn = isOpenAi
+            ).registerUi()
+            ManagedPreferenceUi.EditTextString(
+                R.string.voice_openai_model,
+                voiceInputOpenAiModel.key,
+                OpenAiCompatFileAsrEngine.DEFAULT_MODEL,
+                hint = R.string.voice_openai_model_hint,
+                enableUiOn = isOpenAi
+            ).registerUi()
+            ManagedPreferenceUi.EditTextString(
+                R.string.voice_openai_language,
+                voiceInputOpenAiLanguage.key,
+                "",
+                hint = R.string.voice_dashscope_language_hint,
+                enableUiOn = isOpenAi
+            ).registerUi()
+            ManagedPreferenceUi.EditTextString(
+                R.string.voice_openai_prompt,
+                voiceInputOpenAiPrompt.key,
+                "",
+                hint = R.string.voice_dashscope_prompt_hint,
+                enableUiOn = isOpenAi
+            ).registerUi()
+        }
+
+        // ---- Volc 火山引擎渠道 ----
+
         val voiceInputVolcApiKey =
             ManagedPreference.PString(
                 voiceSecrets, "voice_input_volc_api_key", ""
@@ -554,16 +676,20 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 voiceSecrets, "voice_input_volc_access_key", ""
             ).apply { register() }
 
-        // 新/旧 auth 切换开关（true=新 auth X-Api-Key，false=旧 auth 双 key）。
-        // 声明须在三个 EditTextPassword init 块之前（规格 §6.4 显示顺序：
-        // 开关 → API Key → App Key → Access Key）
+        val voiceInputVolcStreaming = switch(
+            R.string.voice_volc_streaming,
+            "voice_input_volc_streaming",
+            false
+        ) {
+            preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID
+        }
+
         val voiceInputVolcUseNewAuth = switch(
             R.string.voice_volc_use_new_auth,
             "voice_input_volc_use_new_auth",
             true
         ) {
-            preferredVoiceInput.getValue() ==
-                VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID
+            preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID
         }
 
         init {
@@ -575,7 +701,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 enableUiOn = {
                     preferredVoiceInput.getValue() ==
                         VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID &&
-                    voiceInputVolcUseNewAuth.getValue()
+                        voiceInputVolcUseNewAuth.getValue()
                 }
             ).registerUi()
             ManagedPreferenceUi.EditTextPassword(
@@ -586,7 +712,7 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 enableUiOn = {
                     preferredVoiceInput.getValue() ==
                         VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID &&
-                    !voiceInputVolcUseNewAuth.getValue()
+                        !voiceInputVolcUseNewAuth.getValue()
                 }
             ).registerUi()
             ManagedPreferenceUi.EditTextPassword(
@@ -597,65 +723,135 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
                 enableUiOn = {
                     preferredVoiceInput.getValue() ==
                         VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID &&
-                    !voiceInputVolcUseNewAuth.getValue()
+                        !voiceInputVolcUseNewAuth.getValue()
                 }
             ).registerUi()
         }
 
-        // 模型选择 enumList
         val voiceInputVolcModel = enumList(
             R.string.voice_volc_model,
             "voice_input_volc_model",
             VolcAsrModelEnum.DoubaoFileV2
         ) {
-            preferredVoiceInput.getValue() ==
-                VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID
+            preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID
         }
 
-        // 去口语化开关 enable_ddc
         val voiceInputVolcDdc = switch(
             R.string.voice_volc_ddc,
             "voice_input_volc_ddc",
             false
         ) {
-            preferredVoiceInput.getValue() ==
-                VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID
+            preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID
         }
 
-        // ---- SenseVoice 本地渠道（仅 builtin_sensevoice provider 可见） ----
+        // ---- SenseVoice 本地渠道 ----
 
-        // 下载/更新模型 Preference（自定义 Preference，触发后台下载）
-        // 由 SenseVoiceModelManager.downloadState StateFlow 驱动 summary 显示状态
         init {
             ManagedPreferenceUi.SenseVoiceModelDownload(
                 key = "voice_input_sv_download_model",
                 title = R.string.voice_sv_download_model,
                 enableUiOn = {
-                    preferredVoiceInput.getValue() ==
-                        VoiceInputManager.BUILTIN_SV_PROVIDER_ID
+                    preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_SV_PROVIDER_ID
                 }
             ).registerUi()
         }
 
-        // 镜像源开关（国内用户开，前缀 gh-proxy.com）
         val voiceInputSvUseMirror = switch(
             R.string.voice_sv_use_mirror,
             "voice_input_sv_use_mirror",
             false
         ) {
-            preferredVoiceInput.getValue() ==
-                VoiceInputManager.BUILTIN_SV_PROVIDER_ID
+            preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_SV_PROVIDER_ID
         }
 
-        // 删除本地模型 Preference（动作型；释放 228MB 存储 + 卸载识别器）
         init {
+            ManagedPreferenceUi.SenseVoiceModelImport(
+                key = "voice_input_sv_import_model",
+                title = R.string.voice_sv_import_model,
+                enableUiOn = {
+                    preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_SV_PROVIDER_ID
+                }
+            ).registerUi()
             ManagedPreferenceUi.SenseVoiceModelDelete(
                 key = "voice_input_sv_clear_model",
                 title = R.string.voice_sv_clear_model,
                 enableUiOn = {
-                    preferredVoiceInput.getValue() ==
-                        VoiceInputManager.BUILTIN_SV_PROVIDER_ID
+                    preferredVoiceInput.getValue() == VoiceInputManager.BUILTIN_SV_PROVIDER_ID
                 }
+            ).registerUi()
+        }
+
+        // ---- 文本后处理（本地规整 + 可选 LLM 润色） ----
+
+        val voicePostStripTrailingPeriod = switch(
+            R.string.voice_post_strip_trailing_period,
+            "voice_post_strip_trailing_period",
+            false
+        )
+
+        val voicePostPanguSpacing = switch(
+            R.string.voice_post_pangu_spacing,
+            "voice_post_pangu_spacing",
+            false
+        )
+
+        val voicePostLlmEnabled = switch(
+            R.string.voice_post_llm_enabled,
+            "voice_post_llm_enabled",
+            false
+        )
+
+        val voicePostLlmBaseUrl =
+            ManagedPreference.PString(
+                sharedPreferences,
+                "voice_post_llm_base_url",
+                LlmPolishPostProcessor.DEFAULT_BASE_URL
+            ).apply { register() }
+
+        val voicePostLlmApiKey =
+            ManagedPreference.PString(
+                voiceSecrets, "voice_post_llm_api_key", ""
+            ).apply { register() }
+
+        val voicePostLlmModel =
+            ManagedPreference.PString(
+                sharedPreferences,
+                "voice_post_llm_model",
+                LlmPolishPostProcessor.DEFAULT_MODEL
+            ).apply { register() }
+
+        val voicePostLlmPrompt =
+            ManagedPreference.PString(
+                sharedPreferences, "voice_post_llm_prompt", ""
+            ).apply { register() }
+
+        init {
+            val llmOn: () -> Boolean = { voicePostLlmEnabled.getValue() }
+            ManagedPreferenceUi.EditTextString(
+                R.string.voice_post_llm_base_url,
+                voicePostLlmBaseUrl.key,
+                LlmPolishPostProcessor.DEFAULT_BASE_URL,
+                enableUiOn = llmOn
+            ).registerUi()
+            ManagedPreferenceUi.EditTextPassword(
+                R.string.voice_post_llm_api_key,
+                voicePostLlmApiKey.key,
+                "",
+                dataStore = voiceSecretsDataStore,
+                enableUiOn = llmOn
+            ).registerUi()
+            ManagedPreferenceUi.EditTextString(
+                R.string.voice_post_llm_model,
+                voicePostLlmModel.key,
+                LlmPolishPostProcessor.DEFAULT_MODEL,
+                enableUiOn = llmOn
+            ).registerUi()
+            ManagedPreferenceUi.EditTextString(
+                R.string.voice_post_llm_prompt,
+                voicePostLlmPrompt.key,
+                "",
+                hint = R.string.voice_post_llm_prompt_hint,
+                enableUiOn = llmOn
             ).registerUi()
         }
     }

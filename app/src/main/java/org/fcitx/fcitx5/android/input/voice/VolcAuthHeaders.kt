@@ -65,13 +65,19 @@ fun volcHeaders(
     auth: VolcAuthValues,
     resourceId: String,
     requestId: String,
-    sequence: String = "-1"
+    sequence: String? = "-1",
+    connectId: String? = null
 ): Headers {
     val builder = Headers.Builder()
     auth.credentialHeaders().forEach { (name, value) -> builder.add(name, value) }
     builder.add("X-Api-Resource-Id", resourceId)
     builder.add("X-Api-Request-Id", requestId)
-    builder.add("X-Api-Sequence", sequence)
+    if (sequence != null) {
+        builder.add("X-Api-Sequence", sequence)
+    }
+    if (connectId != null) {
+        builder.add("X-Api-Connect-Id", connectId)
+    }
     return builder.build()
 }
 
@@ -80,11 +86,12 @@ fun Request.Builder.volcHeaders(
     auth: VolcAuthValues,
     resourceId: String,
     requestId: String,
-    sequence: String = "-1"
+    sequence: String? = "-1",
+    connectId: String? = null
     // 与本扩展同名的顶层函数签名完全一致：此处必须包名限定，
     // 否则非限定调用会优先解析为隐式 this（Request.Builder）上的本扩展自身
 ): Request.Builder = headers(
     org.fcitx.fcitx5.android.input.voice.volcHeaders(
-        auth, resourceId, requestId, sequence
+        auth, resourceId, requestId, sequence, connectId
     )
 )

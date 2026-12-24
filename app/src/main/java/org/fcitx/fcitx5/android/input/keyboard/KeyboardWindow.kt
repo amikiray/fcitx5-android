@@ -4,14 +4,12 @@
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
-import android.graphics.Color
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.lifecycleScope
 import androidx.transition.Slide
 import kotlinx.coroutines.Job
@@ -19,6 +17,7 @@ import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.InputMethodEntry
+import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
 import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
@@ -30,7 +29,8 @@ import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.popup.PopupActionListener
 import org.fcitx.fcitx5.android.input.popup.PopupComponent
 import org.fcitx.fcitx5.android.input.voice.VoiceInputManager
-import org.fcitx.fcitx5.android.input.voice.WaveformView
+import org.fcitx.fcitx5.android.input.voice.VoiceOverlayView
+import org.fcitx.fcitx5.android.input.voice.VoiceUiState
 import org.fcitx.fcitx5.android.input.wm.EssentialWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
@@ -71,10 +71,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
     private lateinit var keyboardView: FrameLayout
 
-    // 语音会话覆盖层（FrameLayout 容器 + 内部 WaveformView），由
-    // VoiceInputManager.overlayState / amplitude 流驱动
-    private var voiceOverlay: FrameLayout? = null
-    private var voiceWave: WaveformView? = null
+    // 语音会话覆盖层（纯硬件加速 Canvas 波形 + 控制栏），由 VoiceInputManager.uiState / amplitude 驱动
+    private var voiceOverlay: VoiceOverlayView? = null
     private var voiceUiJob: Job? = null
 
     private val keyboards: HashMap<String, BaseKeyboard> by lazy {
@@ -182,36 +180,44 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         notifyBarLayoutChanged()
         // 订阅语音覆盖层状态与音量流：StateFlow 重放当前状态，窗口重建/主题切换时自动补建或收起
         voiceUiJob?.cancel()
+        var wasListening = false
         voiceUiJob = service.lifecycleScope.launch {
             launch {
-                VoiceInputManager.overlayState.collect { state ->
+                VoiceInputManager.uiState.collect { state ->
                     when (state) {
-                        VoiceInputManager.OverlayState.HIDDEN -> hideVoiceOverlay()
-                        VoiceInputManager.OverlayState.CONNECTING -> showVoiceOverlay()
-                        VoiceInputManager.OverlayState.LISTENING -> {
-                            showVoiceOverlay()
-                            startVoiceOverlayWave()
+                        is VoiceUiState.Connecting -> {
+                            wasListening = false
+                            ensureVoiceOverlay().render(state)
+                        }
+                        is VoiceUiState.Listening -> {
+                            val overlay = ensureVoiceOverlay()
+                            overlay.render(state)
+                            if (!wasListening) {
+                                wasListening = true
+                                // 麦克风就绪瞬间轻震提示用户可开始说话
+                                InputFeedbacks.hapticFeedback(overlay)
+                            }
+                        }
+                        VoiceUiState.Idle,
+                        VoiceUiState.Processing -> {
+                            wasListening = false
+                            hideVoiceOverlay()
                         }
                     }
                 }
             }
             launch {
                 VoiceInputManager.amplitude.collect { rms ->
-                    updateVoiceOverlayAmplitude(rms)
+                    voiceOverlay?.updateAmplitude(rms)
                 }
             }
         }
     }
 
     override fun onDetached() {
-        // attachWindow 的顺序是 onDetached() → view.removeView(oldView)：
-        // 本函数末尾把 keyActionListener 置 null 之后，removeView 触发的
-        // cancelTouchTarget → cancelled Up → VoiceInputHoldEnd 会被丢弃，
-        // hold 会话成为孤儿（用户已松手但录音继续）。detach 隐含取消 hold，
-        // 故在此显式投递；CommonKeyActionListener 内 voiceHoldActive=false
-        // 时该 action 是 no-op，幂等
         commonKeyActionListener.listener.onKeyAction(
-            KeyAction.VoiceInputHoldEnd, KeyActionListener.Source.Keyboard
+            KeyAction.VoiceInputHoldEnd(cancelled = VoiceInputManager.isHoldCancelArmed()),
+            KeyActionListener.Source.Keyboard
         )
         voiceUiJob?.cancel()
         voiceUiJob = null
@@ -224,96 +230,30 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         popup.dismissAll()
     }
 
-    /**
-     * 语音会话激活时覆盖整个键盘区域的覆盖层：
-     * 主题键盘底色 + 居中的 [WaveformView] 声波动画（初始 INVISIBLE，
-     * 引擎/采集就绪后经 startVoiceOverlayWave 显示）。
-     *
-     * 拦截新触摸事件（isClickable=true）：
-     * - Hold 模式下空格键已在 ACTION_DOWN 绑定 touch target，中途添加覆盖层不会抢走
-     *   其后续 ACTION_UP；
-     * - Toggle 模式下阻止点击穿透到底层看不见的按键上造成盲打，点击覆盖层可直接结束录音。
-     */
-    private fun showVoiceOverlay() {
-        if (voiceOverlay != null) return // 幂等守卫
-
-        // 透明主题（TransparentDark/TransparentLight）的 keyboardColor 为
-        // 0x00000000：半透明色会让 ColorUtils.calculateContrast 抛
-        // IllegalArgumentException（崩溃且遗留 LISTENING 孤儿会话）。先叠底
-        // 不透明的 backgroundColor，得到覆盖层实际呈现的底色，"全键盘被覆盖"
-        // 语义在透明主题下同样成立
-        val kb = theme.keyboardColor // Theme 基类直接提供
-        val bgColor = if (Color.alpha(kb) == 255) kb else
-            ColorUtils.compositeColors(kb, theme.backgroundColor or 0xFF000000.toInt())
-
-        // 对比色挑选链：取第一个对背景对比度 ≥ 2.5 的候选色，保证波形可辨认；
-        // runCatching 兜底防御（自定义主题给入半透明 candidate 等异常输入不崩溃）
-        val waveColor = listOf(
-            theme.genericActiveForegroundColor,
-            theme.accentKeyBackgroundColor,
-            theme.keyTextColor
-        ).firstOrNull { candidate ->
-            runCatching {
-                ColorUtils.calculateContrast(candidate, bgColor) >= 2.5
-            }.getOrDefault(false)
-        } ?: theme.genericActiveForegroundColor // fallback，保证不 crash
-
-        val overlay = FrameLayout(keyboardView.context).apply {
-            setBackgroundColor(bgColor)
-            isClickable = true
-            isFocusable = false
-            setOnClickListener { VoiceInputManager.toggle(service) }
-            // NO_HIDE_DESCENDANTS：覆盖层与其内部 WaveformView 整体对
-            // 无障碍服务不可见（纯装饰性动画，不承载语义信息）
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        }
-        val wave = WaveformView(keyboardView.context).apply {
-            setWaveformColor(waveColor)
-            visibility = View.INVISIBLE
-        }
-        overlay.addView(
-            wave, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
+    private fun ensureVoiceOverlay(): VoiceOverlayView {
+        voiceOverlay?.let { return it }
+        val overlay = VoiceOverlayView(
+            context = keyboardView.context,
+            theme = theme,
+            onCancelClick = { VoiceInputManager.stop(service, discardFinal = true) },
+            onFinishClick = { VoiceInputManager.stop(service, discardFinal = false) }
         )
-
         voiceOverlay = overlay
-        voiceWave = wave
-
-        // 直接 addView，不做滑入动画：TransitionManager 会先遍历整棵
-        // 键盘视图树计算起始布局，叠加 SurfaceView 首帧创建的重量级开销，
-        // 恰好在按下语音键的最敏感路径上制造掉帧；实测滑入动画也影响
-        // 体感流畅度，故省略
         keyboardView.addView(
-            overlay, FrameLayout.LayoutParams(
+            overlay,
+            FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
-    }
-
-    private fun startVoiceOverlayWave() {
-        val wave = voiceWave ?: return
-        wave.visibility = View.VISIBLE
-        wave.start()
+        return overlay
     }
 
     private fun hideVoiceOverlay() {
         val overlay = voiceOverlay ?: return
-        val wave = voiceWave
-
-        // 先停波形渲染再摘字段引用；不做滑出动画（同 show 路径的理由），
-        // removeView 对已 detach 的父视图同样安全，随后 View 层触发
-        // onDetachedFromWindow 释放 WaveLineView 渲染线程
-        wave?.stop()
+        overlay.waveformView.stop()
         voiceOverlay = null
-        voiceWave = null
         keyboardView.removeView(overlay)
-    }
-
-    private fun updateVoiceOverlayAmplitude(rms: Int) {
-        voiceWave?.updateAmplitude(WaveformView.rmsToAmplitude(rms))
     }
 
     // Call this when

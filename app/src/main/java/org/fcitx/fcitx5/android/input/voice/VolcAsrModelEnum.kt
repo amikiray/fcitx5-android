@@ -18,21 +18,25 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceEnum
 enum class VolcAsrModelEnum(
     val modelId: String,
     val resourceId: String,
+    val streamingResourceId: String,
     override val stringRes: Int
 ) : ManagedPreferenceEnum {
     DoubaoFileV2(
         "doubao_file_v2",
         "volc.seedasr.auc",
+        "volc.seedasr.sauc.duration",
         R.string.voice_volc_model_file_v2
     ),
     DoubaoFileV1(
         "doubao_file_v1",
         "volc.bigasr.auc",
+        "volc.bigasr.sauc.duration",
         R.string.voice_volc_model_file_v1
     ),
     DoubaoFileTurboV1(
         "doubao_file_turbo_v1",
         "volc.bigasr.auc_turbo",
+        "volc.bigasr.sauc.duration",
         R.string.voice_volc_model_file_turbo_v1
-   );
+    );
 }

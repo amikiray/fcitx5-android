@@ -32,14 +32,36 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal object VoiceHttpClients {
     const val UPLOAD_TIMEOUT_SECONDS = 45L
+    const val LLM_TIMEOUT_SECONDS = 8L
 
-    val fileAsrClient: OkHttpClient by lazy {
+    private val sharedBaseClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .build()
+    }
+
+    val fileAsrClient: OkHttpClient by lazy {
+        sharedBaseClient.newBuilder()
             .readTimeout(UPLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(UPLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .callTimeout(UPLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .followRedirects(false)
+            .build()
+    }
+
+    val llmClient: OkHttpClient by lazy {
+        sharedBaseClient.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(LLM_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .writeTimeout(LLM_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .callTimeout(LLM_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .build()
+    }
+
+    val streamingClient: OkHttpClient by lazy {
+        sharedBaseClient.newBuilder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
             .build()
     }
 }
@@ -52,8 +74,8 @@ internal abstract class BaseFileAsrEngine(
     protected val context: Context,
     protected val scope: CoroutineScope,
     private val maxPcmBytes: Int,
-    protected val listener: StreamingAsrEngine.Listener
-) : StreamingAsrEngine {
+    protected val listener: VoiceAsrEngine.Listener
+) : VoiceAsrEngine {
 
     companion object {
         const val SAMPLE_RATE = 16000

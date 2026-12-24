@@ -400,4 +400,69 @@
     <string name="voice_sv_model_downloading">Downloading… %1$d%% (tap to cancel)</string>
     <string name="voice_sv_model_verifying">Verifying…</string>
     <string name="voice_sv_model_error">Failed: %1$s (tap to retry)</string>
+    <string name="voice_sv_import_model">Import local model (zip)</string>
+    <string name="voice_sv_import_model_summary">Offline import of a SenseVoice model archive</string>
+
+    <!-- Voice v2 UI & Interaction -->
+    <string name="voice_overlay_connecting">Connecting…</string>
+    <string name="voice_overlay_hold_hint">Release to send · Slide up to cancel</string>
+    <string name="voice_overlay_release_to_cancel">Release to cancel</string>
+    <string name="voice_overlay_tap_to_finish">Tap to finish</string>
+    <string name="voice_overlay_toggle_hint_timer">Listening %1$s · Tap to finish</string>
+    <string name="voice_action_finish">Finish recording</string>
+    <string name="voice_status_processing">Recognizing…</string>
+    <string name="voice_action_undo">Undo voice</string>
+    <string name="voice_error_no_speech">No speech detected</string>
+    <string name="voice_mic_permission_granted_toast">Microphone permission granted</string>
+    <string name="voice_mic_permission_go_settings">Microphone permission was denied. Please enable it in App Settings.</string>
+
+    <!-- Voice v2 Settings Groups -->
+    <string name="voice_settings_group_general">General &amp; Permissions</string>
+    <string name="voice_settings_group_audio">Audio &amp; Interaction</string>
+    <string name="voice_settings_group_engine">Engine Configuration</string>
+    <string name="voice_settings_group_post">Text Post-Processing</string>
+
+    <!-- Audio focus / BT / VAD -->
+    <string name="voice_audio_focus_mode">Background media during recording</string>
+    <string name="voice_audio_focus_off">Do not interrupt</string>
+    <string name="voice_audio_focus_duck">Duck media volume (recommended)</string>
+    <string name="voice_audio_focus_pause">Pause media playback</string>
+    <string name="voice_prefer_bluetooth_mic">Prefer Bluetooth microphone</string>
+    <string name="voice_vad_auto_stop">Auto-stop on silence (toggle mode)</string>
+    <string name="voice_vad_auto_stop_off">Off (manual stop)</string>
+    <string name="voice_vad_auto_stop_1_5s">1.5 s silence</string>
+    <string name="voice_vad_auto_stop_2_0s">2.0 s silence</string>
+    <string name="voice_vad_auto_stop_3_0s">3.0 s silence</string>
+
+    <!-- DashScope extended options -->
+    <string name="voice_dashscope_prompt">Hotwords / Prompt</string>
+    <string name="voice_dashscope_prompt_hint">Custom terms, names, or phrases</string>
+    <string name="voice_dashscope_keep_dialect">Preserve dialect</string>
+    <string name="voice_dashscope_disfluency_removal">Remove disfluencies &amp; filler words</string>
+
+    <!-- OpenAI-Compatible ASR -->
+    <string name="voice_provider_openai_compat">OpenAI-Compatible (Whisper / Groq / Self-hosted)</string>
+    <string name="voice_openai_base_url">Endpoint / Base URL</string>
+    <string name="voice_openai_base_url_hint">e.g. https://api.openai.com/v1</string>
+    <string name="voice_openai_api_key">API Key</string>
+    <string name="voice_openai_model">Model</string>
+    <string name="voice_openai_model_hint">e.g. whisper-1, whisper-large-v3-turbo</string>
+    <string name="voice_openai_language">Language (empty=auto)</string>
+    <string name="voice_openai_prompt">Prompt (optional)</string>
+    <string name="voice_error_openai_unavailable">Please configure OpenAI-compatible URL and API key</string>
+    <string name="voice_error_openai_timeout">OpenAI-compatible ASR timed out</string>
+    <string name="voice_error_openai_http">ASR request failed (HTTP %1$d: %2$s)</string>
+
+    <!-- Volcengine streaming -->
+    <string name="voice_volc_streaming">Enable realtime streaming (SAUC v3)</string>
+
+    <!-- Post-processing & LLM polish -->
+    <string name="voice_post_strip_trailing_period">Strip trailing period</string>
+    <string name="voice_post_pangu_spacing">Auto-space between CJK and Latin/digits</string>
+    <string name="voice_post_llm_enabled">Enable LLM text polish</string>
+    <string name="voice_post_llm_base_url">LLM Base URL (OpenAI-compatible)</string>
+    <string name="voice_post_llm_api_key">LLM API Key</string>
+    <string name="voice_post_llm_model">LLM Model</string>
+    <string name="voice_post_llm_prompt">System Prompt (empty=default)</string>
+    <string name="voice_post_llm_prompt_hint">Leave empty for built-in cleanup prompt</string>
 </resources>

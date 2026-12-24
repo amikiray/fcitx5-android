@@ -223,11 +223,11 @@ class CommonKeyActionListener :
                 is VoiceInputHoldEnd -> {
                     if (voiceHoldActive) {
                         voiceHoldActive = false
-                        // 仅当会话仍在 LISTENING 阶段才正常停止（不含 STOPPING，防止重复停止/误取消）
+                        // 仅当会话仍在 LISTENING 阶段才停止；上滑取消或手势取消时丢弃结果
                         if (VoiceInputManager.isListening() &&
                             VoiceInputManager.isBuiltinId(preferredVoiceInput)
                         ) {
-                            VoiceInputManager.stop(service, discardFinal = false)
+                            VoiceInputManager.stop(service, discardFinal = action.cancelled)
                         }
                     }
                 }

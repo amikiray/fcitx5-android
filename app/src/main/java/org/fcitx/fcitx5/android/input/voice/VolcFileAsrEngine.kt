@@ -33,7 +33,7 @@ internal class VolcFileAsrEngine(
     private val model: VolcAsrModelEnum,
     /** 去口语化开关。 */
     private val enableDdc: Boolean,
-    listener: StreamingAsrEngine.Listener
+    listener: VoiceAsrEngine.Listener
 ) : BaseFileAsrEngine(
     context = context,
     scope = scope,

@@ -24,6 +24,7 @@ import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView.GestureType
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView.OnGestureListener
 import org.fcitx.fcitx5.android.input.popup.PopupAction
 import org.fcitx.fcitx5.android.input.popup.PopupActionListener
+import org.fcitx.fcitx5.android.input.voice.VoiceInputManager
 import splitties.dimensions.dp
 import splitties.views.dsl.constraintlayout.above
 import splitties.views.dsl.constraintlayout.below
@@ -155,27 +156,39 @@ abstract class BaseKeyboard(
                 spaceKeys.add(this)
                 swipeEnabled = spaceSwipeMoveCursor.getValue()
                 swipeRepeatEnabled = true
+                trackPostLongPressMove = true
                 swipeThresholdX = selectionSwipeThreshold
                 swipeThresholdY = disabledSwipeThreshold
+                val holdCancelThresholdPx = dp(48).toFloat()
                 onGestureListener = OnGestureListener { view, event ->
                     when (event.type) {
-                        GestureType.Move -> when (val count = event.countX) {
-                            0 -> false
-                            else -> {
-                                val sym =
-                                    if (count > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left
-                                val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
-                                repeat(count.absoluteValue) {
-                                    onAction(action)
-                                    if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
+                        GestureType.Move -> {
+                            if (VoiceInputManager.isHoldSession()) {
+                                // 按住说话期间：上滑超过 48dp 进入取消态，并拦截横向滑移防误动光标
+                                val armed = event.y < -holdCancelThresholdPx
+                                if (VoiceInputManager.setHoldCancelArmed(armed)) {
+                                    InputFeedbacks.hapticFeedback(view)
                                 }
-                                true
+                                return@OnGestureListener true
+                            }
+                            when (val count = event.countX) {
+                                0 -> false
+                                else -> {
+                                    val sym =
+                                        if (count > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left
+                                    val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
+                                    repeat(count.absoluteValue) {
+                                        onAction(action)
+                                        if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
+                                    }
+                                    true
+                                }
                             }
                         }
                         GestureType.Up -> {
-                            // notify CommonKeyActionListener so it can decide whether
-                            // a hold-to-talk voice input session should end
-                            onAction(KeyAction.VoiceInputHoldEnd)
+                            // 按住说话松手：若已上滑至取消区或手势被取消则丢弃结果
+                            val cancelHold = event.cancelled || VoiceInputManager.isHoldCancelArmed()
+                            onAction(KeyAction.VoiceInputHoldEnd(cancelled = cancelHold))
                             false
                         }
                         else -> false

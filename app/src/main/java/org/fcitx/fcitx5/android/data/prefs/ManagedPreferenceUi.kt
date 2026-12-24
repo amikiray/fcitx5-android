@@ -16,7 +16,7 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceDataStore
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.input.voice.SenseVoiceModelManager
-import org.fcitx.fcitx5.android.input.voice.VoiceInputManager
+import org.fcitx.fcitx5.android.input.voice.VoiceProviderRegistry
 import org.fcitx.fcitx5.android.ui.main.modified.MySwitchPreference
 import org.fcitx.fcitx5.android.ui.main.settings.DialogSeekBarPreference
 import org.fcitx.fcitx5.android.ui.main.settings.EditTextIntPreference
@@ -93,25 +93,20 @@ abstract class ManagedPreferenceUi<T : Preference>(
             setTitle(this@VoiceInputList.title)
             setDialogTitle(this@VoiceInputList.title)
             val voiceInputMethods = InputMethodUtil.listVoiceInputMethods()
-            // system voice input methods + the built-in ASR engines
+            // system voice input methods + registered built-in ASR providers
             val systemIds = voiceInputMethods.map { it.first.id }
             val systemLabels =
                 voiceInputMethods.map { it.first.loadLabel(context.packageManager) }
+            val builtinProviders = VoiceProviderRegistry.all
             entryValues = arrayOf(
                 "",
                 *systemIds.toTypedArray(),
-                VoiceInputManager.BUILTIN_PROVIDER_ID,
-                VoiceInputManager.BUILTIN_SF_PROVIDER_ID,
-                VoiceInputManager.BUILTIN_VOLC_PROVIDER_ID,
-                VoiceInputManager.BUILTIN_SV_PROVIDER_ID
+                *builtinProviders.map { it.id }.toTypedArray()
             )
             entries = arrayOf(
                 context.getString(R.string.system_default),
                 *systemLabels.toTypedArray(),
-                context.getString(R.string.voice_provider_builtin),
-                context.getString(R.string.voice_provider_siliconflow),
-                context.getString(R.string.voice_provider_volc),
-                context.getString(R.string.voice_provider_sensevoice)
+                *builtinProviders.map { context.getString(it.displayNameRes) }.toTypedArray()
             )
             // shows "(Not Available)" if selected id is not present
             summaryProvider = Preference.SummaryProvider<ListPreference> { preference ->
@@ -176,6 +171,22 @@ abstract class ManagedPreferenceUi<T : Preference>(
                 }
                 true
             }
+        }
+    }
+
+    /** 手动离线导入本地 SenseVoice 模型 `.zip` 包（点击回调在 VoiceSettingsFragment 绑定 SAF）。 */
+    class SenseVoiceModelImport(
+        key: String,
+        @StringRes
+        val title: Int,
+        enableUiOn: (() -> Boolean)? = null
+    ) : ManagedPreferenceUi<Preference>(key, enableUiOn) {
+        override fun createUi(context: Context): Preference = Preference(context).apply {
+            key = this@SenseVoiceModelImport.key
+            isIconSpaceReserved = false
+            isSingleLineTitle = false
+            setTitle(this@SenseVoiceModelImport.title)
+            setSummary(R.string.voice_sv_import_model_summary)
         }
     }
 

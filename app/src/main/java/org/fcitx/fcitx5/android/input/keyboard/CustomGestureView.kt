@@ -74,6 +74,8 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
 
     var swipeEnabled = false
     var swipeRepeatEnabled = false
+    /** 为 true 时，长按触发后仍派发 Move 事件（供空格按住说话的上滑取消手势使用），但不触发 consumeSwipe。 */
+    var trackPostLongPressMove = false
     var swipeThresholdX = 24f
     var swipeThresholdY = 24f
 
@@ -249,6 +251,12 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                     if (repeatStarted || !swipeEnabled) {
                         isPressed = false
                     }
+                }
+                if (longPressTriggered && trackPostLongPressMove) {
+                    dispatchGestureEvent(GestureType.Move, x, y, 0, 0)
+                    swipeLastX = x
+                    swipeLastY = y
+                    return true
                 }
                 if (!swipeEnabled || longPressTriggered || repeatStarted) return true
                 val countX = consumeSwipe(x, SwipeAxis.X)

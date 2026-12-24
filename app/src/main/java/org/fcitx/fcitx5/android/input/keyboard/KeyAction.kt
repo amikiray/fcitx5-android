@@ -46,5 +46,5 @@ sealed class KeyAction {
 
     data object SpaceLongPressAction : KeyAction()
 
-    data object VoiceInputHoldEnd : KeyAction()
+    data class VoiceInputHoldEnd(val cancelled: Boolean = false) : KeyAction()
 }

@@ -65,6 +65,7 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.popup.PopupComponent
 import org.fcitx.fcitx5.android.input.status.StatusAreaWindow
 import org.fcitx.fcitx5.android.input.voice.VoiceInputManager
+import org.fcitx.fcitx5.android.input.voice.VoiceUiState
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.utils.AppUtil
@@ -108,8 +109,11 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private val preferredVoiceInput by prefs.voice.preferredVoiceInput
 
     private var clipboardTimeoutJob: Job? = null
+    private var voiceUndoTimeoutJob: Job? = null
 
     private var isClipboardFresh: Boolean = false
+    private var isVoiceProcessing: Boolean = false
+    private var isVoiceUndoAvailable: Boolean = false
     private var isInlineSuggestionPresent: Boolean = false
     private var isCapabilityFlagsPassword: Boolean = false
     private var isKeyboardLayoutNumber: Boolean = false
@@ -176,6 +180,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     private fun evalIdleUiState(fromUser: Boolean = false) {
         val newState = when {
+            isVoiceProcessing || isVoiceUndoAvailable -> IdleUi.State.VoiceStatus
             numberRowState == NumberRowState.ForceShow -> IdleUi.State.NumberRow
             isClipboardFresh -> IdleUi.State.Clipboard
             isInlineSuggestionPresent -> IdleUi.State.InlineSuggestion
@@ -192,6 +197,15 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         }
         if (newState == idleUi.currentState) return
         idleUi.updateState(newState, fromUser)
+    }
+
+    private fun dismissVoiceUndo() {
+        voiceUndoTimeoutJob?.cancel()
+        voiceUndoTimeoutJob = null
+        if (isVoiceUndoAvailable) {
+            isVoiceUndoAvailable = false
+            evalIdleUiState()
+        }
     }
 
     private val hideKeyboardCallback = View.OnClickListener {
@@ -441,31 +455,79 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         ClipboardManager.addOnUpdateListener(onClipboardUpdateListener)
         clipboardSuggestion.registerOnChangeListener(onClipboardSuggestionUpdateListener)
         clipboardItemTimeout.registerOnChangeListener(onClipboardTimeoutUpdateListener)
-        // Subscribe to voice errors while the bar view is attached so errors from
-        // both toolbar mic tap and spacebar long-press surface as a Toast without
-        // leaking this component's context across view rebuilds.
-        var voiceErrorJob: Job? = null
-        fun startCollectingVoiceErrors() {
-            if (voiceErrorJob?.isActive == true) return
-            voiceErrorJob = service.lifecycleScope.launch {
-                VoiceInputManager.errors.collect { msg ->
-                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        // Subscribe to voice errors, processing state, and undo events while the bar view is attached.
+        var voiceBarJob: Job? = null
+        fun startCollectingVoiceFlows() {
+            if (voiceBarJob?.isActive == true) return
+            voiceBarJob = service.lifecycleScope.launch {
+                launch {
+                    VoiceInputManager.errors.collect { msg ->
+                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+                launch {
+                    VoiceInputManager.uiState.collect { uiState ->
+                        when (uiState) {
+                            VoiceUiState.Processing -> {
+                                voiceUndoTimeoutJob?.cancel()
+                                voiceUndoTimeoutJob = null
+                                isVoiceUndoAvailable = false
+                                isVoiceProcessing = true
+                                idleUi.voiceStatusUi.showProcessing {
+                                    VoiceInputManager.stop(service, discardFinal = true)
+                                }
+                                evalIdleUiState()
+                            }
+                            is VoiceUiState.Connecting,
+                            is VoiceUiState.Listening -> {
+                                voiceUndoTimeoutJob?.cancel()
+                                voiceUndoTimeoutJob = null
+                                isVoiceUndoAvailable = false
+                                isVoiceProcessing = false
+                                evalIdleUiState()
+                            }
+                            VoiceUiState.Idle -> {
+                                if (isVoiceProcessing) {
+                                    isVoiceProcessing = false
+                                    evalIdleUiState()
+                                }
+                            }
+                        }
+                    }
+                }
+                launch {
+                    VoiceInputManager.undoEvents.collect {
+                        if (isVoiceProcessing) return@collect
+                        isVoiceUndoAvailable = true
+                        idleUi.voiceStatusUi.showUndo {
+                            service.undoLastVoiceCommit()
+                            dismissVoiceUndo()
+                        }
+                        evalIdleUiState()
+                        voiceUndoTimeoutJob?.cancel()
+                        voiceUndoTimeoutJob = service.lifecycleScope.launch {
+                            delay(6000L)
+                            dismissVoiceUndo()
+                        }
+                    }
                 }
             }
         }
-        if (view.isAttachedToWindow) startCollectingVoiceErrors()
+        if (view.isAttachedToWindow) startCollectingVoiceFlows()
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
-                startCollectingVoiceErrors()
+                startCollectingVoiceFlows()
             }
             override fun onViewDetachedFromWindow(v: View) {
-                voiceErrorJob?.cancel()
-                voiceErrorJob = null
+                voiceBarJob?.cancel()
+                voiceBarJob = null
+                dismissVoiceUndo()
             }
         })
     }
 
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
+        dismissVoiceUndo()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             idleUi.privateMode(info.imeOptions.hasFlag(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
         }
@@ -488,6 +550,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     }
 
     override fun onPreeditEmptyStateUpdate(empty: Boolean) {
+        if (!empty) dismissVoiceUndo()
         barStateMachine.push(PreeditUpdated, PreeditEmpty to empty)
     }
 
