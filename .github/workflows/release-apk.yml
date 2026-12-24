@@ -80,13 +80,13 @@ jobs:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
           gh release create "$TAG" release-apks/*.apk \
-            --repo aimkiray/fcitx5-android \
+            --repo amikiray/fcitx5-android \
             --target "${{ github.sha }}" \
             --title "fcitx5-android voice $TAG" \
             --generate-notes \
             --verify-tag 2>/dev/null || \
           gh release create "$TAG" release-apks/*.apk \
-            --repo aimkiray/fcitx5-android \
+            --repo amikiray/fcitx5-android \
             --target "${{ github.sha }}" \
             --title "fcitx5-android voice $TAG" \
             --generate-notes
