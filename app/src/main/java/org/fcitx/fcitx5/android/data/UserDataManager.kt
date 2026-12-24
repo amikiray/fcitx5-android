@@ -71,20 +71,25 @@ object UserDataManager {
     fun export(dest: OutputStream, timestamp: Long = System.currentTimeMillis()) = runCatching {
         ZipOutputStream(dest.buffered()).use { zipStream ->
             // shared_prefs
-            writeFileTree(sharedPrefsDir, "shared_prefs", zipStream) { f ->
-                // voice_secrets.xml holds the DashScope API key: it must not
-                // leave the device via user data export (backup rules already
-                // exclude it from cloud/device-transfer backups)
-                f.name != "voice_secrets.xml"
-            }
+            writeFileTree(
+                srcDir = sharedPrefsDir,
+                destPrefix = "shared_prefs",
+                dest = zipStream,
+                includeFile = { f ->
+                    // voice_secrets.xml holds voice API keys: it must not leave the device
+                    // via user data export (backup rules already exclude it too)
+                    f.name != "voice_secrets.xml"
+                }
+            )
             // databases
             writeFileTree(dataBasesDir, "databases", zipStream)
             // external（排除 ~228MB 的本地 SenseVoice 可重下模型目录，与系统备份规则保持一致）
+            val senseVoiceDir = File(externalDir, "sensevoice")
             writeFileTree(
                 srcDir = externalDir,
                 destPrefix = "external",
                 dest = zipStream,
-                includeDir = { dir -> dir.name != "sensevoice" }
+                includeDir = { dir -> dir != senseVoiceDir }
             )
             // recently_used moved to SharedPreference and should not be exported
             // metadata

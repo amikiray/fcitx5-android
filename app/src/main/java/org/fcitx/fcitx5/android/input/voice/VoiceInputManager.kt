@@ -300,10 +300,12 @@ object VoiceInputManager {
         capture = captureInstance
 
         val prevCaptureStop = captureStopJob
-        captureStopJob = null
         if (prevCaptureStop?.isActive == true) {
             scope.launch(Dispatchers.Main) {
                 prevCaptureStop.join()
+                if (captureStopJob === prevCaptureStop) {
+                    captureStopJob = null
+                }
                 if (gen != sessionGen) return@launch
                 if (state != State.LISTENING) {
                     // 等待旧采集释放期间会话已被停止：未启动的引擎不会有回调，直接收口
@@ -325,6 +327,7 @@ object VoiceInputManager {
             }
             return
         }
+        captureStopJob = null
         startEngineAndCapture(
             service = service,
             gen = gen,
@@ -436,10 +439,7 @@ object VoiceInputManager {
         engine = null
         stoppingEngine = null
 
-        val stopCaptureJob = if (c != null) scope.launch { c.stop() } else null
-        if (stopCaptureJob != null) {
-            captureStopJob = stopCaptureJob
-        }
+        val stopCaptureJob = scheduleCaptureStop(c)
         if (cancelEngine && e != null) {
             scope.launch {
                 stopCaptureJob?.join()
@@ -479,16 +479,28 @@ object VoiceInputManager {
             stoppingEngine = e
         }
 
-        val stopCaptureJob = if (c != null) scope.launch { c.stop() } else null
-        if (stopCaptureJob != null) {
-            captureStopJob = stopCaptureJob
-        }
+        val stopCaptureJob = scheduleCaptureStop(c)
         if (e != null) {
             scope.launch {
                 stopCaptureJob?.join()
                 if (cancel) e.cancel() else e.stop()
             }
         }
+    }
+
+    /**
+     * 串行调度 capture.stop()，并把新句柄接到 [captureStopJob] 尾部：
+     * 保证快速连续取消/重开时，上一会话未释放完的 AudioRecord 句柄永不丢失。
+     */
+    private fun scheduleCaptureStop(c: VoiceInputAudioCapture?): Job? {
+        if (c == null) return null
+        val prev = captureStopJob
+        val job = scope.launch {
+            prev?.join()
+            c.stop()
+        }
+        captureStopJob = job
+        return job
     }
 
     private fun emitError(message: String) {

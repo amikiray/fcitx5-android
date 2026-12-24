@@ -203,6 +203,19 @@ class DashscopeStreamAsrEngine(
                     // （见 handleQwen3RealtimeEvent），防配置未生效时推流丢帧
                 } catch (t: Throwable) {
                     Timber.e(t, "updateSession failed")
+                    running.set(false)
+                    if (!cancelled.get() && finalDelivered.compareAndSet(false, true)) {
+                        try {
+                            listener.onError(
+                                context.getString(R.string.voice_error_failed) +
+                                    ": ${t.message.orEmpty().take(MAX_ERROR_MESSAGE_LENGTH)}"
+                            )
+                        } catch (notifyErr: Throwable) {
+                            Timber.e(notifyErr, "notify error failed")
+                        }
+                    }
+                    finalResultDeferred?.complete(null)
+                    safeClose(disposeRecognition = true, reason = "update_session_failed")
                 }
             }
 

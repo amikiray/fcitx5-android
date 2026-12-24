@@ -20,7 +20,6 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.fcitx.fcitx5.android.R
-import org.fcitx.fcitx5.android.utils.appContext
 import timber.log.Timber
 import java.io.File
 import java.security.MessageDigest
@@ -208,7 +207,7 @@ object SenseVoiceModelManager {
         }
     }
 
-    /** 取消正在进行的下载（真正中断阻塞中的 okhttp read + 清 `.tmp` 残留）。 */
+    /** 取消正在进行的下载（中断在途 okhttp read 与协程；`.tmp` 清理由锁内协程 catch/finally 在 IO 线程完成）。 */
     fun cancelDownload() {
         // 先断在途 HTTP：execute() 的阻塞 read 才能立即返回，
         // 否则 job 标记取消后仍要跑完整个文件才到取消点
@@ -216,7 +215,6 @@ object SenseVoiceModelManager {
         activeCall = null
         downloadJob?.cancel()
         downloadJob = null
-        cleanupTmpFiles(modelDir(appContext))
         // 竞态：新下载可能已在本函数执行间隙接管（downloadJob/activeCall 被
         // 重新赋值、状态已写 Downloading），此时回写 Idle 会覆盖在途下载
         if (downloadJob?.isActive == true || activeCall != null) return
@@ -335,8 +333,9 @@ object SenseVoiceModelManager {
         } finally {
             activeCall = null
         }
-        // 逐文件 sha256 校验并落位（复用 verifyAndPlace）
+        // 进入 SHA-256 校验落位阶段前先切 Verifying，让 UI 在实际 ~2s 哈希期间展示“校验中”
         coroutineContext.ensureActive()
+        _downloadState.value = DownloadState.Verifying
         verifyAndPlace(
             File(dir, "${SenseVoiceModelSpec.MODEL_FILE}.tmp"),
             File(dir, SenseVoiceModelSpec.MODEL_FILE),

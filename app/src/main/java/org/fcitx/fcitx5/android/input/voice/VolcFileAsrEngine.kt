@@ -129,7 +129,6 @@ internal class VolcFileAsrEngine(
         totalPcmBytes: Int
     ): RequestBody = object : RequestBody() {
         override fun contentType(): MediaType = JSON_MEDIA_TYPE
-        override fun isOneShot(): Boolean = true
 
         override fun writeTo(sink: BufferedSink) {
             val uidJson = JSONObject.quote(auth.appKey)
